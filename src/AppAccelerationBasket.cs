@@ -20,9 +20,9 @@ using Microsoft.Win32;
 [assembly: AssemblyCompany("alsoup12-creator")]
 [assembly: AssemblyProduct("应用加速箩筐")]
 [assembly: AssemblyCopyright("Copyright © 2026 alsoup12-creator")]
-[assembly: AssemblyVersion("0.1.6.0")]
-[assembly: AssemblyFileVersion("0.1.6.0")]
-[assembly: AssemblyInformationalVersion("0.1.6")]
+[assembly: AssemblyVersion("0.1.7.0")]
+[assembly: AssemblyFileVersion("0.1.7.0")]
+[assembly: AssemblyInformationalVersion("0.1.7")]
 
 internal static class Program
 {
@@ -191,6 +191,29 @@ internal sealed class BasketForm : Form
     [DllImport("user32.dll")]
     private static extern bool ShowWindow(IntPtr window, int command);
 
+    private delegate bool EnumWindowsCallback(IntPtr window, IntPtr parameter);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumWindows(EnumWindowsCallback callback, IntPtr parameter);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr window, out int processId);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetWindow(IntPtr window, uint command);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowLong(IntPtr window, int index);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowTextLength(IntPtr window);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr window);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsIconic(IntPtr window);
+
     public BasketForm() : this(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AppAccelerationBasket"), null, null) { }
 
     internal BasketForm(string directory, SystemProxySession session, Action<string, string> logger)
@@ -200,7 +223,7 @@ internal sealed class BasketForm : Form
         stateFile = Path.Combine(stateDirectory, "basket.json");
         backupFile = Path.Combine(stateDirectory, "windows-proxy-backup.json");
         browserProfilesDirectory = Path.Combine(stateDirectory, "browser-profiles");
-        LogEvent("session.start", "version=0.1.6; proxyUnchanged=true");
+        LogEvent("session.start", "version=0.1.7; proxyUnchanged=true");
         proxySession = session ?? new SystemProxySession(Path.Combine(stateDirectory, "proxy-session-dev8.json"), WinInetProxy.Read, WinInetProxy.WriteFlags, LogEvent);
         ProxyRestoreResult startupRestore = ProxyRestoreResult.NoSession;
         try { startupRestore = proxySession.Restore("startup-recovery"); }
@@ -223,7 +246,7 @@ internal sealed class BasketForm : Form
 
     private void BuildInterface()
     {
-        Text = "应用加速箩筐 v0.1.6 · 一键专用网络";
+        Text = "应用加速箩筐 v0.1.7 · 一键专用网络";
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(900, 728);
         MinimumSize = SizeFromClientSize(new Size(900, 640));
@@ -651,29 +674,51 @@ internal sealed class BasketForm : Form
     {
         VpnProgram vpn = vpnBox.SelectedItem as VpnProgram;
         if (vpn == null) { MessageBox.Show(this, "请先选择或添加 VPN 程序。", "尚未选择 VPN", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
-        if (!File.Exists(vpn.Path)) { MessageBox.Show(this, "VPN 程序文件不存在：\n" + vpn.Path, "找不到 VPN", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
         try
         {
-            using (Process running = FindRunningProcess(vpn.Path))
+            HashSet<int> runningProcesses = FindRunningVpnProcesses(vpn.Path);
+            if (runningProcesses.Count > 0)
             {
-                if (running != null && running.MainWindowHandle != IntPtr.Zero)
+                IntPtr window = FindVpnWindow(runningProcesses);
+                if (window != IntPtr.Zero)
                 {
-                    ShowWindow(running.MainWindowHandle, 9);
-                    SetForegroundWindow(running.MainWindowHandle);
-                    feedback.Text = "已切回 " + vpn.Name + "；请在 VPN 界面选择节点和模式。";
+                    const int SW_SHOWNA = 8;
+                    const int SW_RESTORE = 9;
+                    if (IsIconic(window)) ShowWindow(window, SW_RESTORE);
+                    else if (!IsWindowVisible(window)) ShowWindow(window, SW_SHOWNA);
+
+                    if (SetForegroundWindow(window))
+                    {
+                        feedback.Text = "已切回 " + vpn.Name + "。";
+                        feedback.ForeColor = Color.FromArgb(25, 135, 84);
+                    }
+                    else
+                    {
+                        feedback.Text = "无法将 " + vpn.Name + " 切到前台，请从任务栏或系统托盘打开界面。";
+                        feedback.ForeColor = Color.FromArgb(184, 116, 17);
+                    }
                 }
                 else
                 {
-                    ProcessStartInfo info = new ProcessStartInfo();
-                    info.FileName = vpn.Path;
-                    info.Arguments = vpn.Arguments ?? "";
-                    info.WorkingDirectory = Directory.Exists(vpn.WorkingDirectory) ? vpn.WorkingDirectory : Path.GetDirectoryName(vpn.Path);
-                    info.UseShellExecute = true;
-                    Process.Start(info);
-                    feedback.Text = "已打开 " + vpn.Name + "；连接完成后回到箩筐启动应用。";
+                    feedback.Text = vpn.Name + " 正在运行，暂未找到界面。请稍后重试或点击系统托盘图标。";
+                    feedback.ForeColor = Color.FromArgb(184, 116, 17);
                 }
             }
-            feedback.ForeColor = Color.FromArgb(25, 135, 84);
+            else if (File.Exists(vpn.Path))
+            {
+                ProcessStartInfo info = new ProcessStartInfo();
+                info.FileName = vpn.Path;
+                info.Arguments = vpn.Arguments ?? "";
+                info.WorkingDirectory = Directory.Exists(vpn.WorkingDirectory) ? vpn.WorkingDirectory : Path.GetDirectoryName(vpn.Path);
+                info.UseShellExecute = true;
+                using (Process.Start(info)) { }
+                feedback.Text = "已打开 " + vpn.Name + "；连接完成后回到箩筐启动应用。";
+                feedback.ForeColor = Color.FromArgb(25, 135, 84);
+            }
+            else
+            {
+                MessageBox.Show(this, "VPN 程序文件不存在：\n" + vpn.Path, "找不到 VPN", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
         }
         catch (Exception error) { MessageBox.Show(this, error.Message, "无法打开 VPN", MessageBoxButtons.OK, MessageBoxIcon.Error); }
         RefreshVpnButton();
@@ -682,29 +727,55 @@ internal sealed class BasketForm : Form
     private void RefreshVpnButton()
     {
         VpnProgram vpn = vpnBox.SelectedItem as VpnProgram;
-        openVpnButton.Enabled = vpn != null && File.Exists(vpn.Path);
-        bool running = false;
-        if (vpn != null)
-        {
-            using (Process process = FindRunningProcess(vpn.Path)) running = process != null;
-        }
+        bool running = vpn != null && FindRunningVpnProcesses(vpn.Path).Count > 0;
+        openVpnButton.Enabled = vpn != null && (running || File.Exists(vpn.Path));
         openVpnButton.Text = running ? "切回 VPN 界面（正在运行）" : "打开所选 VPN";
         openVpnButton.ForeColor = running ? Color.FromArgb(25, 135, 84) : Color.FromArgb(39, 48, 61);
     }
 
-    private static Process FindRunningProcess(string path)
+    private static HashSet<int> FindRunningVpnProcesses(string path)
     {
-        if (String.IsNullOrWhiteSpace(path)) return null;
-        foreach (Process process in Process.GetProcesses())
+        var processIds = new HashSet<int>();
+        if (String.IsNullOrWhiteSpace(path)) return processIds;
+        foreach (Process process in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(path)))
         {
-            try
+            using (process)
             {
-                if (String.Equals(process.MainModule.FileName, path, StringComparison.OrdinalIgnoreCase)) return process;
+                try
+                {
+                    if (String.Equals(process.MainModule.FileName, path, StringComparison.OrdinalIgnoreCase))
+                        processIds.Add(process.Id);
+                }
+                catch (InvalidOperationException) { }
+                catch (System.ComponentModel.Win32Exception) { }
             }
-            catch { }
-            process.Dispose();
         }
-        return null;
+        return processIds;
+    }
+
+    private static IntPtr FindVpnWindow(HashSet<int> processIds)
+    {
+        const uint GW_OWNER = 4;
+        const int GWL_EXSTYLE = -20;
+        const int WS_EX_TOOLWINDOW = 0x80;
+        const int WS_EX_NOACTIVATE = 0x08000000;
+        IntPtr candidate = IntPtr.Zero;
+        EnumWindows(delegate(IntPtr window, IntPtr parameter)
+        {
+            int processId;
+            GetWindowThreadProcessId(window, out processId);
+            if (!processIds.Contains(processId) || GetWindow(window, GW_OWNER) != IntPtr.Zero) return true;
+            if ((GetWindowLong(window, GWL_EXSTYLE) & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) != 0) return true;
+            if (IsWindowVisible(window))
+            {
+                candidate = window;
+                return false;
+            }
+            // A tray-hidden main window can still be restored if it has a title.
+            if (candidate == IntPtr.Zero && GetWindowTextLength(window) > 0) candidate = window;
+            return true;
+        }, IntPtr.Zero);
+        return candidate;
     }
 
     private void ApplyPreset()

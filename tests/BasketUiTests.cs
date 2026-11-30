@@ -1,17 +1,28 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
 class BasketUiTests
 {
+    [DllImport("user32.dll")]
+    static extern bool IsWindowVisible(IntPtr window);
+
+    [DllImport("user32.dll")]
+    static extern bool IsIconic(IntPtr window);
+
+    [DllImport("user32.dll")]
+    static extern bool ShowWindow(IntPtr window, int command);
+
     static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
     static T Field<T>(BasketForm form, string name)
     {
@@ -31,9 +42,106 @@ class BasketUiTests
         typeof(Button).GetMethod("OnClick", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(button, new object[] { EventArgs.Empty });
     }
 
-    [STAThread]
-    static int Main()
+    static void CheckVpnButton(BasketForm form, string directory)
     {
+        var vpnBox = Field<ComboBox>(form, "vpnBox");
+        var button = Field<Button>(form, "openVpnButton");
+        var feedback = Field<Label>(form, "feedback");
+        string receipt = Path.Combine(directory, "vpn-launch.txt");
+        string windowPath = Path.Combine(directory, "vpn-window.txt");
+        string fixtureExe = Path.Combine(directory, "vpn-" + Guid.NewGuid().ToString("N") + ".exe");
+        File.Copy(Assembly.GetExecutingAssembly().Location, fixtureExe);
+        var runningVpn = new VpnProgram
+        {
+            Name = "VPN fixture",
+            Path = fixtureExe,
+            Arguments = "--vpn-launch-probe \"" + receipt + "\""
+        };
+        vpnBox.Items.Add(runningVpn);
+        var startInfo = new ProcessStartInfo(fixtureExe, "--vpn-window-probe \"" + windowPath + "\"");
+        using (Process fixture = Process.Start(startInfo))
+        {
+            try
+            {
+                vpnBox.SelectedItem = runningVpn;
+                Check(button.Text.StartsWith("切回 VPN 界面"), "running VPN should offer to show its interface");
+                Click(button);
+                Check(feedback.Text.Contains("暂未找到界面"), "running VPN without a window should show inline feedback");
+
+                File.WriteAllText(windowPath + ".show", "");
+                Check(SpinWait.SpinUntil(() => File.Exists(windowPath), 5000), "VPN test window did not start");
+                var window = new IntPtr(Int64.Parse(File.ReadAllText(windowPath)));
+                Check(!IsWindowVisible(window), "VPN test window must start hidden");
+                Click(button);
+                Check(SpinWait.SpinUntil(() => IsWindowVisible(window), 2000),
+                    "switching to VPN must show its hidden window: " + feedback.Text);
+                ShowWindow(window, 6);
+                Check(SpinWait.SpinUntil(() => IsIconic(window), 2000), "VPN test window must be minimized");
+                Click(button);
+                Check(SpinWait.SpinUntil(() => !IsIconic(window), 2000), "switching to VPN must restore its minimized window");
+                Check(!File.Exists(receipt), "showing a running VPN must not launch it again");
+            }
+            finally
+            {
+                File.WriteAllText(windowPath + ".stop", "");
+                Check(fixture.WaitForExit(6000), "VPN test process did not exit");
+            }
+        }
+        Console.WriteLine("UI VPN running without a window, hidden and minimized PASS");
+
+        Refresh(form);
+        Check(button.Text == "打开所选 VPN", "stopped VPN should offer to launch");
+        Click(button);
+        Check(SpinWait.SpinUntil(() => File.Exists(receipt), 5000) && feedback.Text.StartsWith("已打开"),
+            "clicking Open VPN must launch a stopped VPN");
+        var processes = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(fixtureExe));
+        foreach (var process in processes)
+        {
+            using (process) process.WaitForExit(2000);
+        }
+        Console.WriteLine("UI VPN launch when stopped PASS");
+    }
+
+    static int RunVpnWindowProbe(string windowPath)
+    {
+        string stop = windowPath + ".stop";
+        if (!SpinWait.SpinUntil(() => File.Exists(windowPath + ".show") || File.Exists(stop), 5000)) return 1;
+        if (File.Exists(stop)) return 0;
+        using (var window = new Form())
+        using (var timer = new System.Windows.Forms.Timer { Interval = 50 })
+        {
+            window.Text = "VPN fixture";
+            window.StartPosition = FormStartPosition.Manual;
+            window.Location = new Point(-16000, -16000);
+            window.Show();
+            window.Hide();
+            var timeout = Stopwatch.StartNew();
+            bool ready = false;
+            timer.Tick += delegate
+            {
+                if (File.Exists(stop) || timeout.ElapsedMilliseconds > 10000) Application.ExitThread();
+                else if (!ready)
+                {
+                    File.WriteAllText(windowPath + ".tmp", window.Handle.ToInt64().ToString());
+                    File.Move(windowPath + ".tmp", windowPath);
+                    ready = true;
+                }
+            };
+            timer.Start();
+            Application.Run();
+        }
+        return 0;
+    }
+
+    [STAThread]
+    static int Main(string[] args)
+    {
+        if (args.Length == 2 && args[0] == "--vpn-window-probe") return RunVpnWindowProbe(args[1]);
+        if (args.Length == 2 && args[0] == "--vpn-launch-probe")
+        {
+            File.WriteAllText(args[1], "");
+            return 0;
+        }
         string directory = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ui-" + Guid.NewGuid().ToString("N"));
         TcpListener listener = null;
         try
@@ -171,6 +279,7 @@ class BasketUiTests
                     Check(measured.Width + 12 < button.Width && measured.Height + 10 < button.Height, "button text clipping: " + name);
                 }
                 Check(restore.Right < resume.Left, "mode buttons overlap");
+                CheckVpnButton(form, directory);
                 form.ShowInTaskbar = false;
                 form.StartPosition = FormStartPosition.Manual;
                 form.Location = new Point(-16000, -16000);
