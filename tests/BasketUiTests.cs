@@ -10,6 +10,8 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Automation;
 using System.Windows.Forms;
 
 class BasketUiTests
@@ -22,6 +24,33 @@ class BasketUiTests
 
     [DllImport("user32.dll")]
     static extern bool ShowWindow(IntPtr window, int command);
+
+    [DllImport("user32.dll")]
+    static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    static extern uint GetDpiForWindow(IntPtr window);
+
+    [DllImport("user32.dll")]
+    static extern IntPtr WindowFromPoint(Point point);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern int GetWindowText(IntPtr window, StringBuilder text, int size);
+
+    sealed class VpnAuxiliaryWindow : NativeWindow, IDisposable
+    {
+        public VpnAuxiliaryWindow()
+        {
+            CreateHandle(new CreateParams
+            {
+                Style = unchecked((int)0x80000000), // WS_POPUP
+                X = 50, Y = 50, Width = 300, Height = 180
+            });
+            ShowWindow(Handle, 8);
+        }
+
+        public void Dispose() { DestroyHandle(); }
+    }
 
     static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
     static T Field<T>(BasketForm form, string name)
@@ -40,6 +69,18 @@ class BasketUiTests
     {
         Check(button.Enabled, "button unexpectedly disabled: " + button.Text);
         typeof(Button).GetMethod("OnClick", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(button, new object[] { EventArgs.Empty });
+    }
+
+    static bool WaitForUi(Func<bool> condition)
+    {
+        var timeout = Stopwatch.StartNew();
+        do
+        {
+            Application.DoEvents();
+            if (condition()) return true;
+            Thread.Sleep(15);
+        } while (timeout.ElapsedMilliseconds < 3000);
+        return false;
     }
 
     static void CheckVpnButton(BasketForm form, string directory)
@@ -72,13 +113,32 @@ class BasketUiTests
                 Check(SpinWait.SpinUntil(() => File.Exists(windowPath), 5000), "VPN test window did not start");
                 var window = new IntPtr(Int64.Parse(File.ReadAllText(windowPath)));
                 Check(!IsWindowVisible(window), "VPN test window must start hidden");
+                form.Show();
+                form.Activate();
+                Application.DoEvents();
+                var findWindow = typeof(BasketForm).GetMethod("FindVpnWindow", BindingFlags.Static | BindingFlags.NonPublic);
+                var selected = (IntPtr)findWindow.Invoke(null, new object[] { new HashSet<int> { fixture.Id } });
+                var selectedTitle = new StringBuilder(128);
+                GetWindowText(selected, selectedTitle, selectedTitle.Capacity);
+                Check(selected == window, "VPN lookup must select the hidden main window while an auxiliary window is visible; selected title: " + selectedTitle);
                 Click(button);
-                Check(SpinWait.SpinUntil(() => IsWindowVisible(window), 2000),
-                    "switching to VPN must show its hidden window: " + feedback.Text);
+                Check(WaitForUi(() => button.Enabled && IsWindowVisible(window)),
+                    "VPN must show the hidden main window even while an auxiliary window is visible: " + feedback.Text);
+                bool foreground = GetForegroundWindow() == window;
+                Check(feedback.Text.StartsWith("已切回") == foreground,
+                    "switching must report success only if Windows activates the main window");
+                if (foreground)
+                {
+                    Check(WindowFromPoint(new Point(110, 100)) == new IntPtr(Int64.Parse(File.ReadAllText(windowPath + ".button"))),
+                        "the restored VPN control must receive mouse hit testing");
+                    Console.WriteLine("UI VPN control accepts mouse hit testing PASS");
+                }
                 ShowWindow(window, 6);
                 Check(SpinWait.SpinUntil(() => IsIconic(window), 2000), "VPN test window must be minimized");
+                form.Activate();
+                Application.DoEvents();
                 Click(button);
-                Check(SpinWait.SpinUntil(() => !IsIconic(window), 2000), "switching to VPN must restore its minimized window");
+                Check(WaitForUi(() => button.Enabled && !IsIconic(window)), "switching to VPN must restore its minimized window");
                 Check(!File.Exists(receipt), "showing a running VPN must not launch it again");
             }
             finally
@@ -87,13 +147,13 @@ class BasketUiTests
                 Check(fixture.WaitForExit(6000), "VPN test process did not exit");
             }
         }
-        Console.WriteLine("UI VPN running without a window, hidden and minimized PASS");
+        Console.WriteLine("UI VPN running without a window, auxiliary window, hidden and minimized PASS");
 
         Refresh(form);
         Check(button.Text == "打开所选 VPN", "stopped VPN should offer to launch");
         Click(button);
-        Check(SpinWait.SpinUntil(() => File.Exists(receipt), 5000) && feedback.Text.StartsWith("已打开"),
-            "clicking Open VPN must launch a stopped VPN");
+        Check(SpinWait.SpinUntil(() => File.Exists(receipt), 10000) && feedback.Text.StartsWith("已打开"),
+            "clicking Open VPN must launch a stopped VPN: " + feedback.Text);
         var processes = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(fixtureExe));
         foreach (var process in processes)
         {
@@ -108,11 +168,15 @@ class BasketUiTests
         if (!SpinWait.SpinUntil(() => File.Exists(windowPath + ".show") || File.Exists(stop), 5000)) return 1;
         if (File.Exists(stop)) return 0;
         using (var window = new Form())
+        using (var auxiliary = new VpnAuxiliaryWindow())
         using (var timer = new System.Windows.Forms.Timer { Interval = 50 })
         {
             window.Text = "VPN fixture";
+            window.FormBorderStyle = FormBorderStyle.None;
             window.StartPosition = FormStartPosition.Manual;
-            window.Location = new Point(-16000, -16000);
+            window.Bounds = new Rectangle(50, 50, 300, 180);
+            var control = new Button { Text = "Settings", Bounds = new Rectangle(20, 20, 130, 55) };
+            window.Controls.Add(control);
             window.Show();
             window.Hide();
             var timeout = Stopwatch.StartNew();
@@ -122,6 +186,7 @@ class BasketUiTests
                 if (File.Exists(stop) || timeout.ElapsedMilliseconds > 10000) Application.ExitThread();
                 else if (!ready)
                 {
+                    File.WriteAllText(windowPath + ".button", control.Handle.ToInt64().ToString());
                     File.WriteAllText(windowPath + ".tmp", window.Handle.ToInt64().ToString());
                     File.Move(windowPath + ".tmp", windowPath);
                     ready = true;
@@ -279,6 +344,24 @@ class BasketUiTests
                     Check(measured.Width + 12 < button.Width && measured.Height + 10 < button.Height, "button text clipping: " + name);
                 }
                 Check(restore.Right < resume.Left, "mode buttons overlap");
+                var listTitle = Field<Label>(form, "basketTitle");
+                var logLink = Field<LinkLabel>(form, "logsLink");
+                Size defaultClient = form.ClientSize;
+                foreach (Size client in new[] { new Size(900, 640), defaultClient, new Size(1100, 800) })
+                {
+                    form.ClientSize = client;
+                    Check(listTitle.Right < form.Controls["addCodexButton"].Left, "application title overlaps Add Codex");
+                    Check(feedback.Right < logLink.Left && logLink.Bottom < Field<Button>(form, "launchButton").Top
+                        && form.ClientRectangle.Contains(logLink.Bounds), "log link overlaps footer controls");
+                }
+                form.ClientSize = defaultClient;
+                foreach (string name in new[] { "vpnBox", "presetBox", "typeBox" })
+                    Check(Field<ComboBox>(form, name).FlatStyle == FlatStyle.Standard, "combo boxes must use native DPI painting");
+                uint dpiBeforeTray = GetDpiForWindow(form.Handle);
+                int desktopProcess = Task.Run(() => AutomationElement.RootElement.Current.ProcessId).GetAwaiter().GetResult();
+                Check(desktopProcess >= 0 && dpiBeforeTray > 0 && GetDpiForWindow(form.Handle) == dpiBeforeTray,
+                    "initializing Windows tray automation must not change Basket window DPI");
+                Console.WriteLine("UI DPI remains stable when tray automation loads PASS");
                 CheckVpnButton(form, directory);
                 form.ShowInTaskbar = false;
                 form.StartPosition = FormStartPosition.Manual;

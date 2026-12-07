@@ -11,7 +11,9 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Web.Script.Serialization;
+using System.Windows.Automation;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
@@ -20,9 +22,9 @@ using Microsoft.Win32;
 [assembly: AssemblyCompany("alsoup12-creator")]
 [assembly: AssemblyProduct("应用加速箩筐")]
 [assembly: AssemblyCopyright("Copyright © 2026 alsoup12-creator")]
-[assembly: AssemblyVersion("0.1.7.0")]
-[assembly: AssemblyFileVersion("0.1.7.0")]
-[assembly: AssemblyInformationalVersion("0.1.7")]
+[assembly: AssemblyVersion("0.1.11.0")]
+[assembly: AssemblyFileVersion("0.1.11.0")]
+[assembly: AssemblyInformationalVersion("0.1.11")]
 
 internal static class Program
 {
@@ -131,6 +133,15 @@ internal sealed class BasketForm : Form
     private const string CodexAppUserModelId = "OpenAI.Codex_2p2nqsd0c76g0!App";
     private const string ProxyRegistryPath = @"Software\Microsoft\Windows\CurrentVersion\Internet Settings";
     private const string LocalProxyUnavailableMessage = "原来的本机代理端口不可用，已保留当前系统网络。";
+    private static readonly Color Canvas = Color.FromArgb(242, 242, 238);
+    private static readonly Color Paper = Color.FromArgb(252, 252, 249);
+    private static readonly Color Ink = Color.FromArgb(36, 39, 37);
+    private static readonly Color Muted = Color.FromArgb(92, 96, 88);
+    private static readonly Color Rule = Color.FromArgb(217, 219, 211);
+    private static readonly Color Instrument = Color.FromArgb(40, 45, 42);
+    private static readonly Color InstrumentText = Color.FromArgb(249, 248, 241);
+    private static readonly Color Signal = Color.FromArgb(240, 183, 98);
+    private static readonly Color SelectedRow = Color.FromArgb(249, 237, 216);
     private readonly string stateDirectory;
     private readonly Action<string, string> eventLogger;
     private readonly string stateFile;
@@ -151,6 +162,7 @@ internal sealed class BasketForm : Form
     private readonly Label feedback = new Label();
     private readonly Label subtitle = new Label();
     private readonly Label basketTitle = new Label();
+    private readonly LinkLabel logsLink = new LinkLabel();
     private readonly Label vpnHint = new Label();
     private readonly Label proxyHint = new Label();
     private readonly Panel statusPanel = new Panel();
@@ -181,12 +193,25 @@ internal sealed class BasketForm : Form
     private bool launchReceiptPending;
     private bool loading;
     private bool layoutReady;
+    private bool openingVpn;
 
     [DllImport("wininet.dll", SetLastError = true)]
     private static extern bool InternetSetOption(IntPtr internet, int option, IntPtr buffer, int length);
 
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr window);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowEnabled(IntPtr window);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsHungAppWindow(IntPtr window);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out int value, int size);
 
     [DllImport("user32.dll")]
     private static extern bool ShowWindow(IntPtr window, int command);
@@ -208,6 +233,9 @@ internal sealed class BasketForm : Form
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetWindowTextLength(IntPtr window);
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr window, StringBuilder className, int maxLength);
+
     [DllImport("user32.dll")]
     private static extern bool IsWindowVisible(IntPtr window);
 
@@ -223,7 +251,7 @@ internal sealed class BasketForm : Form
         stateFile = Path.Combine(stateDirectory, "basket.json");
         backupFile = Path.Combine(stateDirectory, "windows-proxy-backup.json");
         browserProfilesDirectory = Path.Combine(stateDirectory, "browser-profiles");
-        LogEvent("session.start", "version=0.1.7; proxyUnchanged=true");
+        LogEvent("session.start", "version=0.1.11; proxyUnchanged=true");
         proxySession = session ?? new SystemProxySession(Path.Combine(stateDirectory, "proxy-session-dev8.json"), WinInetProxy.Read, WinInetProxy.WriteFlags, LogEvent);
         ProxyRestoreResult startupRestore = ProxyRestoreResult.NoSession;
         try { startupRestore = proxySession.Restore("startup-recovery"); }
@@ -246,40 +274,43 @@ internal sealed class BasketForm : Form
 
     private void BuildInterface()
     {
-        Text = "应用加速箩筐 v0.1.7 · 一键专用网络";
+        Text = "应用加速箩筐 v0.1.11";
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(900, 728);
         MinimumSize = SizeFromClientSize(new Size(900, 640));
-        BackColor = Color.FromArgb(246, 248, 251);
+        BackColor = Canvas;
+        ForeColor = Ink;
         Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Regular, GraphicsUnit.Point);
 
-        Label title = MakeLabel("应用加速箩筐", new Point(28, 20), new Size(380, 42));
-        title.Font = new Font("Microsoft YaHei UI", 20F, FontStyle.Bold, GraphicsUnit.Point);
-        title.ForeColor = Color.FromArgb(24, 31, 42);
+        Label title = MakeLabel("应用加速箩筐", new Point(28, 15), new Size(430, 53));
+        title.Font = new Font("Microsoft YaHei UI", 26F, FontStyle.Bold, GraphicsUnit.Point);
         title.Anchor = AnchorStyles.Top | AnchorStyles.Left;
         Controls.Add(title);
 
-        subtitle.Text = "单击选择一个应用，再选择专用或普通启动；运行中的非浏览器应用不会被重复启动";
-        subtitle.Location = new Point(31, 62);
+        subtitle.Text = "选择一个应用，再决定使用专用加速或普通启动。";
+        subtitle.Location = new Point(31, 66);
         subtitle.Size = new Size(820, 24);
-        subtitle.ForeColor = Color.FromArgb(93, 103, 116);
+        subtitle.ForeColor = Muted;
         subtitle.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
         Controls.Add(subtitle);
 
-        statusPanel.Location = new Point(28, 94);
-        statusPanel.Size = new Size(844, 76);
-        statusPanel.BackColor = Color.White;
-        statusPanel.BorderStyle = BorderStyle.FixedSingle;
+        statusPanel.Location = new Point(28, 102);
+        statusPanel.Size = new Size(844, 78);
+        statusPanel.BackColor = Instrument;
+        statusPanel.Paint += DrawStatusDividers;
         statusPanel.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
         Controls.Add(statusPanel);
         AddStatusCell(statusPanel, systemName, "系统网络", systemValue);
         AddStatusCell(statusPanel, proxyName, "代理线路", proxyValue);
-        AddStatusCell(statusPanel, countName, "当前选择（一次一个）", countValue);
+        AddStatusCell(statusPanel, countName, "当前应用", countValue);
 
-        vpnPanel.Location = new Point(28, 184);
-        vpnPanel.Size = new Size(844, 64);
-        vpnPanel.BackColor = Color.White;
-        vpnPanel.BorderStyle = BorderStyle.FixedSingle;
+        vpnPanel.Location = new Point(28, 194);
+        vpnPanel.Size = new Size(844, 63);
+        vpnPanel.BackColor = Paper;
+        vpnPanel.Paint += delegate(object sender, PaintEventArgs e) {
+            using (var pen = new Pen(Rule))
+                e.Graphics.DrawLine(pen, 16, vpnPanel.Height - 1, vpnPanel.Width - 16, vpnPanel.Height - 1);
+        };
         vpnPanel.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
         Controls.Add(vpnPanel);
 
@@ -302,20 +333,20 @@ internal sealed class BasketForm : Form
         openVpnButton.Size = new Size(294, 30);
         openVpnButton.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
         StyleLightButton(openVpnButton);
+        openVpnButton.BackColor = Canvas;
         openVpnButton.Click += delegate { OpenSelectedVpn(); };
         vpnPanel.Controls.Add(openVpnButton);
 
-        vpnHint.Text = "这里只负责启动或切回 VPN；节点和模式仍在 VPN 自己的界面选择。";
+        vpnHint.Text = "在 VPN 窗口里选择节点和模式。";
         vpnHint.Location = new Point(88, 39);
         vpnHint.Size = new Size(730, 21);
-        vpnHint.ForeColor = Color.FromArgb(105, 114, 126);
+        vpnHint.ForeColor = Muted;
         vpnHint.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
         vpnPanel.Controls.Add(vpnHint);
 
-        proxyPanel.Location = new Point(28, 262);
-        proxyPanel.Size = new Size(844, 76);
-        proxyPanel.BackColor = Color.White;
-        proxyPanel.BorderStyle = BorderStyle.FixedSingle;
+        proxyPanel.Location = new Point(28, 257);
+        proxyPanel.Size = new Size(844, 70);
+        proxyPanel.BackColor = Paper;
         proxyPanel.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
         Controls.Add(proxyPanel);
 
@@ -336,11 +367,13 @@ internal sealed class BasketForm : Form
 
         hostBox.Location = new Point(351, 10);
         hostBox.Size = new Size(165, 26);
+        hostBox.BorderStyle = BorderStyle.FixedSingle;
         hostBox.TextChanged += delegate { MarkCustom(); RefreshEverything(); };
         proxyPanel.Controls.Add(hostBox);
 
         portBox.Location = new Point(528, 10);
         portBox.Size = new Size(86, 26);
+        portBox.BorderStyle = BorderStyle.FixedSingle;
         portBox.Minimum = 1;
         portBox.Maximum = 65535;
         portBox.ValueChanged += delegate { MarkCustom(); RefreshEverything(); };
@@ -360,21 +393,23 @@ internal sealed class BasketForm : Form
         detectButton.Click += delegate { DetectSystemProxy(); };
         proxyPanel.Controls.Add(detectButton);
 
-        proxyHint.Text = "地址示例：127.0.0.1　端口示例：Veee HTTP 15236 / SOCKS5 15235";
-        proxyHint.Location = new Point(62, 45);
+        proxyHint.Text = "本机代理示例　127.0.0.1　·　Veee HTTP 15236 / SOCKS5 15235";
+        proxyHint.Location = new Point(62, 43);
         proxyHint.Size = new Size(650, 22);
-        proxyHint.ForeColor = Color.FromArgb(105, 114, 126);
+        proxyHint.ForeColor = Muted;
         proxyHint.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
         proxyPanel.Controls.Add(proxyHint);
 
-        basketTitle.Text = "本次加速箩筐";
-        basketTitle.Location = new Point(30, 354);
-        basketTitle.Size = new Size(160, 25);
-        basketTitle.Font = new Font("Microsoft YaHei UI", 10F, FontStyle.Bold, GraphicsUnit.Point);
+        basketTitle.Text = "应用列表";
+        basketTitle.Location = new Point(28, 347);
+        basketTitle.Size = new Size(132, 39);
+        basketTitle.TextAlign = ContentAlignment.MiddleLeft;
+        basketTitle.Font = new Font("Microsoft YaHei UI", 14F, FontStyle.Bold, GraphicsUnit.Point);
         basketTitle.Anchor = AnchorStyles.Top | AnchorStyles.Left;
         Controls.Add(basketTitle);
 
         Button addCodexButton = MakeSmallButton("添加 Codex", 174);
+        addCodexButton.Name = "addCodexButton";
         addCodexButton.Click += delegate { AddCodex(); };
         Controls.Add(addCodexButton);
         Button installedAppsButton = MakeSmallButton("已安装应用库", 278);
@@ -413,17 +448,22 @@ internal sealed class BasketForm : Form
 
         icons.ColorDepth = ColorDepth.Depth32Bit;
         icons.ImageSize = new Size(24, 24);
-        appList.Location = new Point(28, 392);
-        appList.Size = new Size(844, 220);
+        appList.Location = new Point(28, 390);
+        appList.Size = new Size(844, 222);
         appList.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
         appList.View = View.Details;
         appList.FullRowSelect = true;
-        appList.GridLines = true;
+        appList.BackColor = Paper;
+        appList.BorderStyle = BorderStyle.None;
+        appList.OwnerDraw = !SystemInformation.HighContrast;
+        appList.DrawColumnHeader += DrawAppColumnHeader;
+        appList.DrawSubItem += DrawAppCell;
+        appList.ShowItemToolTips = true;
         appList.CheckBoxes = false;
         appList.MultiSelect = false;
         appList.HideSelection = false;
         appList.SmallImageList = icons;
-        appList.Columns.Add("应用（单击选择）", 180);
+        appList.Columns.Add("应用", 180);
         appList.Columns.Add("适配能力", 175);
         appList.Columns.Add("当前状态", 235);
         appList.Columns.Add("程序位置", 230);
@@ -436,8 +476,10 @@ internal sealed class BasketForm : Form
         launchButton.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
         launchButton.FlatStyle = FlatStyle.Flat;
         launchButton.FlatAppearance.BorderSize = 0;
-        launchButton.BackColor = Color.FromArgb(29, 111, 237);
-        launchButton.ForeColor = Color.White;
+        launchButton.BackColor = Signal;
+        launchButton.ForeColor = Ink;
+        launchButton.FlatAppearance.MouseOverBackColor = Color.FromArgb(247, 199, 127);
+        launchButton.FlatAppearance.MouseDownBackColor = Color.FromArgb(223, 158, 75);
         launchButton.Font = new Font("Microsoft YaHei UI", 10F, FontStyle.Bold, GraphicsUnit.Point);
         launchButton.Cursor = Cursors.Hand;
         launchButton.Click += delegate { LaunchBasket(); };
@@ -469,16 +511,21 @@ internal sealed class BasketForm : Form
         Controls.Add(resumeButton);
 
         feedback.Location = new Point(30, 618);
-        feedback.Size = new Size(840, 24);
+        feedback.Size = new Size(688, 24);
         feedback.Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
-        feedback.ForeColor = Color.FromArgb(93, 103, 116);
-        feedback.Text = "先单击选择一个应用，再选择专用或普通启动；已运行的非浏览器应用不会重复启动。";
+        feedback.AutoEllipsis = true;
+        feedback.TextAlign = ContentAlignment.MiddleLeft;
+        feedback.ForeColor = Muted;
+        feedback.Text = "";
         Controls.Add(feedback);
-        LinkLabel logsLink = new LinkLabel();
         logsLink.Text = "查看运行日志";
-        logsLink.Location = new Point(750, 704);
-        logsLink.Size = new Size(125, 20);
+        logsLink.Location = new Point(730, 618);
+        logsLink.Size = new Size(142, 24);
+        logsLink.TextAlign = ContentAlignment.MiddleRight;
         logsLink.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
+        logsLink.ForeColor = Muted;
+        logsLink.LinkColor = Muted;
+        logsLink.ActiveLinkColor = Ink;
         logsLink.LinkClicked += delegate {
             try { Directory.CreateDirectory(PackagedProxy.Logs); Process.Start(new ProcessStartInfo(PackagedProxy.Logs) { UseShellExecute = true }); }
             catch (Exception e) { MessageBox.Show(this, e.Message, "无法打开日志"); }
@@ -497,12 +544,13 @@ internal sealed class BasketForm : Form
         int pad = 18;
         int gap = 24;
         int usable = Math.Max(180, statusPanel.ClientSize.Width - pad * 2 - gap * 2);
-        int leftWidth = Math.Max(160, usable * 30 / 100);
-        int middleWidth = Math.Max(220, usable * 40 / 100);
+        int leftWidth = Math.Max(160, usable * 34 / 100);
+        int middleWidth = Math.Max(220, usable * 36 / 100);
         int rightWidth = Math.Max(160, usable - leftWidth - middleWidth);
         PlaceStatusCell(systemName, systemValue, pad, leftWidth);
         PlaceStatusCell(proxyName, proxyValue, pad + leftWidth + gap, middleWidth);
         PlaceStatusCell(countName, countValue, pad + leftWidth + gap + middleWidth + gap, rightWidth);
+        statusPanel.Invalidate();
 
         int proxyRight = proxyPanel.ClientSize.Width - 10;
         detectButton.Left = proxyRight - detectButton.Width;
@@ -511,27 +559,95 @@ internal sealed class BasketForm : Form
         hostBox.Width = Math.Max(120, portBox.Left - 8 - hostBox.Left);
         proxyHint.Width = Math.Max(200, proxyPanel.ClientSize.Width - proxyHint.Left - 16);
 
-        if (appList.Columns.Count >= 4)
-        {
-            int available = appList.ClientSize.Width - 8;
-            if (appList.Items.Count > 12) available -= SystemInformation.VerticalScrollBarWidth;
-            int nameWidth = Math.Max(160, Math.Min(220, available * 22 / 100));
-            int adapterWidth = Math.Max(150, Math.Min(200, available * 20 / 100));
-            int statusWidth = Math.Max(180, Math.Min(280, available * 28 / 100));
-            int pathWidth = Math.Max(160, available - nameWidth - adapterWidth - statusWidth);
-            appList.Columns[0].Width = nameWidth;
-            appList.Columns[1].Width = adapterWidth;
-            appList.Columns[2].Width = statusWidth;
-            appList.Columns[3].Width = pathWidth;
-        }
+        LayoutAppColumns();
+    }
+
+    private void LayoutAppColumns()
+    {
+        int available = appList.Width - 8;
+        int rowHeight = icons.ImageSize.Height + 1;
+        if (appList.Items.Count * rowHeight > appList.Height - 24)
+            available -= SystemInformation.VerticalScrollBarWidth;
+        int nameWidth = Math.Max(160, Math.Min(220, available * 22 / 100));
+        int adapterWidth = Math.Max(160, Math.Min(200, available * 21 / 100));
+        int statusWidth = Math.Max(180, Math.Min(280, available * 28 / 100));
+        int pathWidth = Math.Max(160, available - nameWidth - adapterWidth - statusWidth);
+        appList.Columns[0].Width = nameWidth;
+        appList.Columns[1].Width = adapterWidth;
+        appList.Columns[2].Width = statusWidth;
+        appList.Columns[3].Width = pathWidth;
     }
 
     private static void PlaceStatusCell(Label name, Label value, int left, int width)
     {
-        name.Location = new Point(left, 12);
+        name.Location = new Point(left, 14);
         name.Size = new Size(width, 22);
         value.Location = new Point(left, 37);
         value.Size = new Size(width, 27);
+    }
+
+    private void DrawStatusDividers(object sender, PaintEventArgs e)
+    {
+        using (var pen = new Pen(Color.FromArgb(86, 93, 87)))
+        {
+            e.Graphics.DrawLine(pen, proxyName.Left - 13, 17, proxyName.Left - 13, 61);
+            e.Graphics.DrawLine(pen, countName.Left - 13, 17, countName.Left - 13, 61);
+        }
+    }
+
+    private void DrawAppColumnHeader(object sender, DrawListViewColumnHeaderEventArgs e)
+    {
+        using (var fill = new SolidBrush(Color.FromArgb(232, 233, 226)))
+            e.Graphics.FillRectangle(fill, e.Bounds);
+        var text = new Rectangle(e.Bounds.X + 10, e.Bounds.Y, Math.Max(0, e.Bounds.Width - 18), e.Bounds.Height);
+        TextRenderer.DrawText(e.Graphics, e.Header.Text, appList.Font, text, Ink,
+            TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+    }
+
+    private void DrawAppCell(object sender, DrawListViewSubItemEventArgs e)
+    {
+        Rectangle cell = e.Bounds;
+        bool firstColumn = e.ColumnIndex == 0;
+        if (firstColumn) cell.Width = appList.Columns[0].Width;
+        bool selected = e.Item.Selected;
+        using (var fill = new SolidBrush(selected ? SelectedRow : Paper))
+            e.Graphics.FillRectangle(fill, cell);
+        using (var pen = new Pen(Rule))
+            e.Graphics.DrawLine(pen, cell.Left, cell.Bottom - 1, cell.Right, cell.Bottom - 1);
+
+        int textLeft = cell.Left + 10;
+        if (firstColumn)
+        {
+            if (selected)
+                using (var fill = new SolidBrush(Color.FromArgb(171, 111, 39)))
+                    e.Graphics.FillRectangle(fill, cell.Left, cell.Top, 3, cell.Height - 1);
+            int iconIndex = icons.Images.IndexOfKey(e.Item.ImageKey);
+            if (iconIndex >= 0)
+                icons.Draw(e.Graphics, cell.Left + 10, cell.Top + (cell.Height - 20) / 2, 20, 20, iconIndex);
+            textLeft += 28;
+            if (appList.Focused && e.Item.Focused)
+                ControlPaint.DrawFocusRectangle(e.Graphics, Rectangle.Inflate(cell, -2, -1), Ink, selected ? SelectedRow : Paper);
+        }
+        var text = new Rectangle(textLeft, cell.Y, Math.Max(0, cell.Right - textLeft - 8), cell.Height);
+        string display = e.ColumnIndex == 3 ? ProgramPathForDisplay(e.Graphics, e.SubItem.Text, text.Size) : e.SubItem.Text;
+        TextRenderer.DrawText(e.Graphics, display, appList.Font, text,
+            firstColumn || e.ColumnIndex == 2 ? Ink : Muted,
+            TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+    }
+
+    private string ProgramPathForDisplay(Graphics graphics, string path, Size space)
+    {
+        const TextFormatFlags flags = TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix;
+        if (TextRenderer.MeasureText(graphics, path, appList.Font, Size.Empty, flags).Width <= space.Width - 12)
+            return path;
+        int fileStart = path.LastIndexOf('\\');
+        if (fileStart <= 2) return path;
+        int parentStart = path.LastIndexOf('\\', fileStart - 1);
+        if (parentStart <= 2) parentStart = fileStart;
+        string tail = "…" + path.Substring(parentStart);
+        if (TextRenderer.MeasureText(graphics, tail, appList.Font, Size.Empty, flags).Width > space.Width - 12)
+            tail = "…" + path.Substring(fileStart);
+        return tail;
     }
 
     private static Label MakeLabel(string text, Point location, Size size)
@@ -556,9 +672,11 @@ internal sealed class BasketForm : Form
     private static void StyleLightButton(Button button)
     {
         button.FlatStyle = FlatStyle.Flat;
-        button.FlatAppearance.BorderColor = Color.FromArgb(194, 201, 210);
-        button.BackColor = Color.White;
-        button.ForeColor = Color.FromArgb(39, 48, 61);
+        button.FlatAppearance.BorderColor = Rule;
+        button.FlatAppearance.MouseOverBackColor = Color.FromArgb(234, 235, 229);
+        button.FlatAppearance.MouseDownBackColor = Color.FromArgb(222, 224, 216);
+        button.BackColor = Paper;
+        button.ForeColor = Ink;
         button.Cursor = Cursors.Hand;
     }
 
@@ -567,11 +685,13 @@ internal sealed class BasketForm : Form
         nameLabel.Text = name;
         nameLabel.Location = new Point(0, 12);
         nameLabel.Size = new Size(120, 22);
-        nameLabel.ForeColor = Color.FromArgb(105, 114, 126);
+        nameLabel.ForeColor = Color.FromArgb(193, 200, 191);
         parent.Controls.Add(nameLabel);
         value.Location = new Point(0, 37);
         value.Size = new Size(120, 27);
-        value.Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold, GraphicsUnit.Point);
+        value.Font = new Font("Microsoft YaHei UI", 11F, FontStyle.Bold, GraphicsUnit.Point);
+        value.AutoEllipsis = true;
+        value.ForeColor = InstrumentText;
         parent.Controls.Add(value);
     }
 
@@ -670,8 +790,9 @@ internal sealed class BasketForm : Form
         }
     }
 
-    private void OpenSelectedVpn()
+    private async void OpenSelectedVpn()
     {
+        if (openingVpn) return;
         VpnProgram vpn = vpnBox.SelectedItem as VpnProgram;
         if (vpn == null) { MessageBox.Show(this, "请先选择或添加 VPN 程序。", "尚未选择 VPN", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
         try
@@ -679,15 +800,35 @@ internal sealed class BasketForm : Form
             HashSet<int> runningProcesses = FindRunningVpnProcesses(vpn.Path);
             if (runningProcesses.Count > 0)
             {
+                if (String.Equals(Path.GetFileName(vpn.Path), "Veee.exe", StringComparison.OrdinalIgnoreCase))
+                {
+                    openingVpn = true;
+                    openVpnButton.Enabled = false;
+                    bool opened = await Task.Run(() => OpenVeeeFromTray(runningProcesses));
+                    if (IsDisposed || vpnBox.SelectedItem != vpn) return;
+                    feedback.Text = opened ? "已切回 " + vpn.Name + "。"
+                        : "请从 Windows 系统托盘点击 Veee 图标打开界面。";
+                    feedback.ForeColor = opened ? Color.FromArgb(25, 135, 84) : Color.FromArgb(184, 116, 17);
+                    return;
+                }
+
                 IntPtr window = FindVpnWindow(runningProcesses);
                 if (window != IntPtr.Zero)
                 {
-                    const int SW_SHOWNA = 8;
+                    openingVpn = true;
+                    openVpnButton.Enabled = false;
+                    const int SW_SHOW = 5;
                     const int SW_RESTORE = 9;
                     if (IsIconic(window)) ShowWindow(window, SW_RESTORE);
-                    else if (!IsWindowVisible(window)) ShowWindow(window, SW_SHOWNA);
+                    else if (!IsWindowVisible(window)) ShowWindow(window, SW_SHOW);
 
-                    if (SetForegroundWindow(window))
+                    if (GetForegroundWindow() != window) SetForegroundWindow(window);
+                    // Give the other process time to activate the window and handle focus changes.
+                    await Task.Delay(180);
+                    if (IsDisposed || vpnBox.SelectedItem != vpn) return;
+
+                    if (GetForegroundWindow() == window && IsWindowVisible(window)
+                        && !IsIconic(window) && IsWindowEnabled(window) && !IsHungAppWindow(window))
                     {
                         feedback.Text = "已切回 " + vpn.Name + "。";
                         feedback.ForeColor = Color.FromArgb(25, 135, 84);
@@ -721,16 +862,20 @@ internal sealed class BasketForm : Form
             }
         }
         catch (Exception error) { MessageBox.Show(this, error.Message, "无法打开 VPN", MessageBoxButtons.OK, MessageBoxIcon.Error); }
-        RefreshVpnButton();
+        finally
+        {
+            openingVpn = false;
+            if (!IsDisposed) RefreshVpnButton();
+        }
     }
 
     private void RefreshVpnButton()
     {
         VpnProgram vpn = vpnBox.SelectedItem as VpnProgram;
         bool running = vpn != null && FindRunningVpnProcesses(vpn.Path).Count > 0;
-        openVpnButton.Enabled = vpn != null && (running || File.Exists(vpn.Path));
+        openVpnButton.Enabled = !openingVpn && vpn != null && (running || File.Exists(vpn.Path));
         openVpnButton.Text = running ? "切回 VPN 界面（正在运行）" : "打开所选 VPN";
-        openVpnButton.ForeColor = running ? Color.FromArgb(25, 135, 84) : Color.FromArgb(39, 48, 61);
+        openVpnButton.ForeColor = running ? Color.FromArgb(44, 101, 73) : Ink;
     }
 
     private static HashSet<int> FindRunningVpnProcesses(string path)
@@ -756,26 +901,111 @@ internal sealed class BasketForm : Form
     private static IntPtr FindVpnWindow(HashSet<int> processIds)
     {
         const uint GW_OWNER = 4;
+        const int GWL_STYLE = -16;
         const int GWL_EXSTYLE = -20;
+        const int WS_CAPTION = 0x00C00000;
+        const int WS_EX_APPWINDOW = 0x00040000;
         const int WS_EX_TOOLWINDOW = 0x80;
         const int WS_EX_NOACTIVATE = 0x08000000;
+        const int DWMWA_CLOAKED = 14;
         IntPtr candidate = IntPtr.Zero;
+        var className = new StringBuilder(256);
         EnumWindows(delegate(IntPtr window, IntPtr parameter)
         {
             int processId;
             GetWindowThreadProcessId(window, out processId);
             if (!processIds.Contains(processId) || GetWindow(window, GW_OWNER) != IntPtr.Zero) return true;
-            if ((GetWindowLong(window, GWL_EXSTYLE) & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) != 0) return true;
+            int extendedStyle = GetWindowLong(window, GWL_EXSTYLE);
+            if ((extendedStyle & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) != 0
+                || !IsWindowEnabled(window) || IsHungAppWindow(window)) return true;
+            bool hasTitle = GetWindowTextLength(window) > 0;
+            if (!hasTitle && (extendedStyle & WS_EX_APPWINDOW) == 0
+                && (GetWindowLong(window, GWL_STYLE) & WS_CAPTION) != WS_CAPTION) return true;
+            if (GetClassName(window, className, className.Capacity) > 0
+                && className.ToString() == "GDI+ Hook Window Class") return true;
+            int cloaked;
+            if (DwmGetWindowAttribute(window, DWMWA_CLOAKED, out cloaked, sizeof(int)) == 0 && cloaked != 0)
+                return true;
             if (IsWindowVisible(window))
             {
                 candidate = window;
                 return false;
             }
             // A tray-hidden main window can still be restored if it has a title.
-            if (candidate == IntPtr.Zero && GetWindowTextLength(window) > 0) candidate = window;
+            if (candidate == IntPtr.Zero && hasTitle) candidate = window;
             return true;
         }, IntPtr.Zero);
         return candidate;
+    }
+
+    private static bool OpenVeeeFromTray(HashSet<int> processIds)
+    {
+        try
+        {
+            // Veee shows its Electron content from its tray handler. Showing its HWND
+            // alone can leave the renderer hidden even while the window has focus.
+            var desktop = AutomationElement.RootElement;
+            var taskbar = desktop.FindFirst(TreeScope.Children,
+                new PropertyCondition(AutomationElement.ClassNameProperty, "Shell_TrayWnd"));
+            var overflowCondition = new OrCondition(
+                new PropertyCondition(AutomationElement.ClassNameProperty, "TopLevelWindowForOverflowXamlIsland"),
+                new PropertyCondition(AutomationElement.ClassNameProperty, "NotifyIconOverflowWindow"));
+            var icon = FindVeeeTrayIcon(taskbar);
+            if (icon == null)
+            {
+                var overflow = desktop.FindFirst(TreeScope.Children, overflowCondition);
+                if (overflow == null || overflow.Current.IsOffscreen)
+                {
+                    var expand = taskbar == null ? null : taskbar.FindFirst(TreeScope.Descendants, new OrCondition(
+                        new PropertyCondition(AutomationElement.NameProperty, "显示隐藏的图标"),
+                        new PropertyCondition(AutomationElement.NameProperty, "Show hidden icons")));
+                    object expandPattern;
+                    if (expand == null || !expand.TryGetCurrentPattern(InvokePattern.Pattern, out expandPattern))
+                        return false;
+                    ((InvokePattern)expandPattern).Invoke();
+                }
+                if (!SpinWait.SpinUntil(() =>
+                {
+                    var panel = desktop.FindFirst(TreeScope.Children, overflowCondition);
+                    icon = FindVeeeTrayIcon(panel);
+                    if (icon != null) return true;
+                    Thread.Sleep(60);
+                    return false;
+                }, 1200)) return false;
+            }
+
+            object iconPattern;
+            if (!icon.TryGetCurrentPattern(InvokePattern.Pattern, out iconPattern)) return false;
+            ((InvokePattern)iconPattern).Invoke();
+            return SpinWait.SpinUntil(() =>
+            {
+                IntPtr window = GetForegroundWindow();
+                int processId;
+                GetWindowThreadProcessId(window, out processId);
+                if (processIds.Contains(processId) && IsWindowVisible(window)
+                    && !IsIconic(window) && IsWindowEnabled(window)) return true;
+                Thread.Sleep(60);
+                return false;
+            }, 1500);
+        }
+        catch (ElementNotAvailableException) { return false; }
+        catch (InvalidOperationException) { return false; }
+        catch (COMException) { return false; }
+    }
+
+    private static AutomationElement FindVeeeTrayIcon(AutomationElement tray)
+    {
+        if (tray == null || tray.Current.IsOffscreen) return null;
+        var icons = tray.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.IsInvokePatternAvailableProperty, true));
+        AutomationElement match = null;
+        foreach (AutomationElement icon in icons)
+        {
+            if (icon.Current.IsOffscreen || !String.Equals(icon.Current.Name.Trim(), "Veee", StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (match != null) return null;
+            match = icon;
+        }
+        return match;
     }
 
     private void ApplyPreset()
@@ -827,26 +1057,25 @@ internal sealed class BasketForm : Form
             dedicatedNetwork = proxySession.IsDedicated(network);
             networkKnown = true;
             if (dedicatedNetwork)
-                SetValue(systemValue, "专用加速模式（系统直连）", Color.FromArgb(25, 135, 84));
+                SetValue(systemValue, "专用加速模式（系统直连）", Signal);
             else if (proxySession.Active)
-                SetValue(systemValue, "系统设置已变化（保留恢复记录）", Color.FromArgb(184, 116, 17));
+                SetValue(systemValue, "系统设置已变化（保留恢复记录）", Signal);
             else if ((network.Flags & 6) != 0)
-                SetValue(systemValue, "系统代理已开启", Color.FromArgb(29, 111, 237));
+                SetValue(systemValue, "系统代理已开启", InstrumentText);
             else if ((network.Flags & 8) != 0)
-                SetValue(systemValue, "系统自动检测代理", Color.FromArgb(105, 114, 126));
+                SetValue(systemValue, "系统自动检测代理", InstrumentText);
             else
-                SetValue(systemValue, ownBackup ? "系统直连（有旧备份）" : "系统直连", Color.FromArgb(105, 114, 126));
+                SetValue(systemValue, ownBackup ? "系统直连（有旧备份）" : "系统直连", InstrumentText);
         }
-        catch { SetValue(systemValue, "无法确认系统网络，请查看恢复记录", Color.FromArgb(190, 56, 45)); }
+        catch { SetValue(systemValue, "无法确认系统网络，请查看恢复记录", Color.FromArgb(255, 176, 156)); }
 
         if (proxy == null)
-            SetValue(proxyValue, "代理配置无效", Color.FromArgb(190, 56, 45));
+            SetValue(proxyValue, "代理配置无效", Color.FromArgb(255, 176, 156));
         else
-            SetValue(proxyValue, proxy.Type + " · " + proxy.Host + ":" + proxy.Port, Color.FromArgb(39, 48, 61));
+            SetValue(proxyValue, proxy.Type + "   " + proxy.Host + ":" + proxy.Port, InstrumentText);
         BasketApp selected = GetSelectedApp();
         bool selectedRunning = selected != null && selected.Adapter != "Browser" && IsAppRunning(selected);
-        SetValue(countValue, selected == null ? "未选择应用" : "已选择：" + selected.Name,
-            selected == null ? Color.FromArgb(105, 114, 126) : Color.FromArgb(25, 135, 84));
+        SetValue(countValue, selected == null ? "未选择应用" : selected.Name, InstrumentText);
 
         if (launchInProgress)
         {
@@ -855,8 +1084,8 @@ internal sealed class BasketForm : Form
         }
         else if (selected == null)
         {
-            launchButton.Text = "请先选择一个应用";
-            normalLaunchButton.Text = "请先选择一个应用";
+            launchButton.Text = "专用加速启动";
+            normalLaunchButton.Text = "普通方式启动";
         }
         else if (selectedRunning)
         {
@@ -877,7 +1106,7 @@ internal sealed class BasketForm : Form
 
         bool networkBusy = launchInProgress || networkSwitchInProgress;
         launchButton.Enabled = !networkBusy && !launchReceiptPending && proxy != null && selected != null && !selectedRunning;
-        launchButton.BackColor = launchButton.Enabled ? Color.FromArgb(29, 111, 237) : Color.FromArgb(169, 183, 201);
+        launchButton.BackColor = launchButton.Enabled ? Signal : Color.FromArgb(224, 225, 218);
         normalLaunchButton.Enabled = !networkBusy && !launchReceiptPending && selected != null && !selectedRunning;
         restoreButton.Enabled = !networkBusy && (ownBackup || proxySession.Active || dedicatedNetwork);
         resumeButton.Enabled = !networkBusy && networkKnown && proxy != null && !dedicatedNetwork;
@@ -910,6 +1139,7 @@ internal sealed class BasketForm : Form
             catch { icons.Images.Add(imageKey, SystemIcons.Application); }
             ListViewItem item = new ListViewItem(app.Name, imageKey);
             item.Tag = app;
+            item.ToolTipText = app.Path;
             item.SubItems.Add(GetAdapterText(app.Adapter));
             item.SubItems.Add(DescribeState(app));
             item.SubItems.Add(app.Path);
@@ -921,6 +1151,7 @@ internal sealed class BasketForm : Form
             }
         }
         loading = false;
+        LayoutAppColumns();
     }
 
     private void UpdateListStatuses()
@@ -929,9 +1160,15 @@ internal sealed class BasketForm : Form
         {
             BasketApp app = item.Tag as BasketApp;
             if (app == null) continue;
-            item.SubItems[1].Text = GetAdapterText(app.Adapter);
-            item.SubItems[2].Text = DescribeState(app);
-            item.SubItems[3].Text = app.Path;
+            string adapter = GetAdapterText(app.Adapter);
+            string status = DescribeState(app);
+            if (item.SubItems[1].Text != adapter) item.SubItems[1].Text = adapter;
+            if (item.SubItems[2].Text != status) item.SubItems[2].Text = status;
+            if (item.SubItems[3].Text != app.Path)
+            {
+                item.SubItems[3].Text = app.Path;
+                item.ToolTipText = app.Path;
+            }
         }
     }
 
@@ -942,15 +1179,15 @@ internal sealed class BasketForm : Form
         if (IsTrackedLaunchRunning(app))
         {
             string mode = GetTrackedMode(app);
-            if (mode == "Normal") return "普通方式运行中；不会重复启动";
-            if (app.Adapter == "Browser") return "专用浏览器窗口运行中；可点击切回";
-            if (app.Adapter == "Codex") return "专用代理已传入；实际连接见日志";
-            return "专用启动中；代理效果待验证";
+            if (mode == "Normal") return "普通运行中，可退出后切换";
+            if (app.Adapter == "Browser") return "加速窗口运行中，可切回";
+            if (app.Adapter == "Codex") return "已传入代理，实际连接见日志";
+            return "专用运行中，代理效果待验证";
         }
         bool running = IsPathRunning(executable);
-        if (app.Adapter == "Browser") return running ? "已有普通窗口；仍可另开加速窗口" : "未运行；可开独立加速窗口";
-        if (running) return "正在运行；不会重复启动，退出后可切换";
-        return "未运行；单击选中后选择启动方式";
+        if (app.Adapter == "Browser") return running ? "普通窗口已打开，可另开加速窗口" : "未运行，可开加速窗口";
+        if (running) return "正在运行，退出后可切换";
+        return "未运行，可选启动方式";
     }
 
     private bool IsTrackedLaunchRunning(BasketApp app)
@@ -1000,7 +1237,7 @@ internal sealed class BasketForm : Form
         if (adapter == "Codex") return "包身份 + 专用代理 · Codex";
         if (adapter == "Browser") return "已适配 · 独立浏览器窗口";
         if (adapter == "Discord") return "专用代理 · Discord";
-        return "通用代理 · 生效情况需实测";
+        return "通用代理 · 效果待验证";
     }
 
     private void AddCodex()

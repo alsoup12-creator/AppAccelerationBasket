@@ -2,6 +2,7 @@
 
 $projectRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $source = Join-Path $projectRoot "src\AppAccelerationBasket.cs"
+$manifest = Join-Path $projectRoot "src\AppAccelerationBasket.manifest"
 $outputDirectory = Join-Path $projectRoot "dist"
 $output = Join-Path $outputDirectory "应用加速箩筐.exe"
 $checksum = Join-Path $outputDirectory "SHA256SUMS.txt"
@@ -16,8 +17,9 @@ if (-not $compiler) {
 }
 
 New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
+$wpf = Join-Path (Split-Path -Parent $compiler) "WPF"
 
-& $compiler /nologo /target:winexe /platform:x64 /warn:4 /optimize+ /out:$output `
+& $compiler /nologo /target:winexe /platform:x64 /warn:4 /optimize+ /out:$output "/win32manifest:$manifest" `
     /reference:System.dll `
     /reference:System.Core.dll `
     /reference:System.Drawing.dll `
@@ -25,6 +27,7 @@ New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
     /reference:System.Windows.Forms.dll `
     /reference:System.Web.Extensions.dll `
     /reference:Microsoft.CSharp.dll `
+    "/reference:$wpf\UIAutomationClient.dll" "/reference:$wpf\UIAutomationTypes.dll" "/reference:$wpf\WindowsBase.dll" `
     $source (Join-Path $projectRoot "src\PackagedProxy.cs") (Join-Path $projectRoot "src\SystemProxySession.cs")
 
 if ($LASTEXITCODE -ne 0) {
@@ -32,7 +35,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 $hash = Get-FileHash -LiteralPath $output -Algorithm SHA256
-("{0}  {1}" -f $hash.Hash, (Split-Path -Leaf $output)) | Set-Content -LiteralPath $checksum -Encoding ASCII
+[IO.File]::WriteAllText($checksum, ("{0}  {1}`r`n" -f $hash.Hash, (Split-Path -Leaf $output)), [Text.UTF8Encoding]::new($false))
 
 Write-Host "构建完成：$output"
 Write-Host "SHA256：$($hash.Hash)"
