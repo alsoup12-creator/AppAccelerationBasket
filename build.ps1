@@ -28,7 +28,7 @@ $wpf = Join-Path (Split-Path -Parent $compiler) "WPF"
     /reference:System.Web.Extensions.dll `
     /reference:Microsoft.CSharp.dll `
     "/reference:$wpf\UIAutomationClient.dll" "/reference:$wpf\UIAutomationTypes.dll" "/reference:$wpf\WindowsBase.dll" `
-    $source (Join-Path $projectRoot "src\PackagedProxy.cs") (Join-Path $projectRoot "src\SystemProxySession.cs")
+    $source (Join-Path $projectRoot "src\LaunchTree.cs") (Join-Path $projectRoot "src\PackagedProxy.cs") (Join-Path $projectRoot "src\SystemProxySession.cs")
 
 if ($LASTEXITCODE -ne 0) {
     throw "编译失败，退出代码：$LASTEXITCODE"

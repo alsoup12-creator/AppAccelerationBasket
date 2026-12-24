@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -22,9 +22,9 @@ using Microsoft.Win32;
 [assembly: AssemblyCompany("alsoup12-creator")]
 [assembly: AssemblyProduct("应用加速箩筐")]
 [assembly: AssemblyCopyright("Copyright © 2026 alsoup12-creator")]
-[assembly: AssemblyVersion("0.1.11.0")]
-[assembly: AssemblyFileVersion("0.1.11.0")]
-[assembly: AssemblyInformationalVersion("0.1.11")]
+[assembly: AssemblyVersion("0.1.12.0")]
+[assembly: AssemblyFileVersion("0.1.12.0")]
+[assembly: AssemblyInformationalVersion("0.1.12")]
 
 internal static class Program
 {
@@ -69,6 +69,7 @@ internal sealed class BasketApp
     public string Arguments { get; set; }
     public string WorkingDirectory { get; set; }
     public string Adapter { get; set; }
+    public string Lan { get; set; }
     public bool Enabled { get; set; }
 }
 
@@ -128,7 +129,7 @@ internal interface IApplicationActivationManager
 [ComImport, Guid("45BA127D-10A8-46EA-8AB7-56EA9078943C")]
 internal class ApplicationActivationManager { }
 
-internal sealed class BasketForm : Form
+internal sealed partial class BasketForm : Form
 {
     private const string CodexAppUserModelId = "OpenAI.Codex_2p2nqsd0c76g0!App";
     private const string ProxyRegistryPath = @"Software\Microsoft\Windows\CurrentVersion\Internet Settings";
@@ -251,7 +252,7 @@ internal sealed class BasketForm : Form
         stateFile = Path.Combine(stateDirectory, "basket.json");
         backupFile = Path.Combine(stateDirectory, "windows-proxy-backup.json");
         browserProfilesDirectory = Path.Combine(stateDirectory, "browser-profiles");
-        LogEvent("session.start", "version=0.1.11; proxyUnchanged=true");
+        LogEvent("session.start", "version=0.1.12; proxyUnchanged=true");
         proxySession = session ?? new SystemProxySession(Path.Combine(stateDirectory, "proxy-session-dev8.json"), WinInetProxy.Read, WinInetProxy.WriteFlags, LogEvent);
         ProxyRestoreResult startupRestore = ProxyRestoreResult.NoSession;
         try { startupRestore = proxySession.Restore("startup-recovery"); }
@@ -264,17 +265,17 @@ internal sealed class BasketForm : Form
             catch (Exception error) { LogEvent("proxy.restore_error", error.GetType().Name); MessageBox.Show(this, error.Message, "网络恢复失败"); e.Cancel = true; }
         };
         FormClosed += delegate { LogEvent("session.close", "restoreHandled=true"); };
-        Disposed += delegate { refreshTimer.Dispose(); icons.Dispose(); };
+        Disposed += delegate { foreach(var tree in trees.Values) tree.Dispose(); refreshTimer.Dispose(); icons.Dispose(); };
         LoadState();
         RefreshEverything();
         refreshTimer.Interval = 2500;
-        refreshTimer.Tick += delegate { RefreshEverything(); };
+        refreshTimer.Tick += delegate { CheckTrees(); RefreshEverything(); };
         refreshTimer.Start();
     }
 
     private void BuildInterface()
     {
-        Text = "应用加速箩筐 v0.1.11";
+        Text = "应用加速箩筐 v0.1.12 进程树测试版";
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(900, 728);
         MinimumSize = SizeFromClientSize(new Size(900, 640));
@@ -518,7 +519,10 @@ internal sealed class BasketForm : Form
         feedback.ForeColor = Muted;
         feedback.Text = "";
         Controls.Add(feedback);
-        logsLink.Text = "查看运行日志";
+        logsLink.Text = "进程树    日志";
+        logsLink.Links.Clear();
+        logsLink.Links.Add(0,3,"tree");
+        logsLink.Links.Add(7,2,"logs");
         logsLink.Location = new Point(730, 618);
         logsLink.Size = new Size(142, 24);
         logsLink.TextAlign = ContentAlignment.MiddleRight;
@@ -526,7 +530,8 @@ internal sealed class BasketForm : Form
         logsLink.ForeColor = Muted;
         logsLink.LinkColor = Muted;
         logsLink.ActiveLinkColor = Ink;
-        logsLink.LinkClicked += delegate {
+        logsLink.LinkClicked += delegate(object sender, LinkLabelLinkClickedEventArgs args) {
+            if ((string)args.Link.LinkData=="tree") { ShowTree(); return; }
             try { Directory.CreateDirectory(PackagedProxy.Logs); Process.Start(new ProcessStartInfo(PackagedProxy.Logs) { UseShellExecute = true }); }
             catch (Exception e) { MessageBox.Show(this, e.Message, "无法打开日志"); }
         };
@@ -1174,6 +1179,16 @@ internal sealed class BasketForm : Form
 
     private string DescribeState(BasketApp app)
     {
+        LaunchTree tracked;
+        if (trees.TryGetValue(app.Id,out tracked)) {
+            try {
+                if (tracked.Members().Count>0) {
+                    if (tracked.Health.Contains("不可达")) return "代理不可达，请检查线路";
+                    if (GetTrackedMode(app)=="Normal" && IsTrackedLaunchRunning(app)) return "普通与专用并存，详见进程树";
+                    if (!IsTrackedLaunchRunning(app)) return "后代运行中，详见进程树";
+                }
+            } catch { return "进程树状态未知"; }
+        }
         string executable = ResolveAppExecutable(app, false);
         if (!File.Exists(executable)) return "程序文件不存在";
         if (IsTrackedLaunchRunning(app))
@@ -1181,7 +1196,7 @@ internal sealed class BasketForm : Form
             string mode = GetTrackedMode(app);
             if (mode == "Normal") return "普通运行中，可退出后切换";
             if (app.Adapter == "Browser") return "加速窗口运行中，可切回";
-            if (app.Adapter == "Codex") return "已传入代理，实际连接见日志";
+            if (app.Adapter == "Codex") return "已传入代理，连接见进程树";
             return "专用运行中，代理效果待验证";
         }
         bool running = IsPathRunning(executable);
@@ -1196,7 +1211,7 @@ internal sealed class BasketForm : Form
         if (!launchedProcessIds.TryGetValue(app.Id, out processId)) return false;
         try
         {
-            using (Process process = Process.GetProcessById(processId)) return !process.HasExited;
+            using (Process process = Process.GetProcessById(processId)) return SameLaunch(app,process);
         }
         catch
         {
@@ -1571,9 +1586,15 @@ internal sealed class BasketForm : Form
             MessageBox.Show(this, error.Message, "无法定位当前程序", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return;
         }
-        if (app.Adapter == "Browser" && IsTrackedLaunchRunning(app) && GetTrackedMode(app) == "Special" && TryActivateTrackedProcess(app))
+        if (HasTree(app) && !(app.Adapter=="Browser" && GetTrackedMode(app)=="Special" && IsTrackedLaunchRunning(app)))
+        {
+            feedback.Text="上次专用进程树尚未退出或状态未知，请先查看进程树。";
+            return;
+        }
+        if (app.Adapter == "Browser" && IsTrackedLaunchRunning(app) && GetTrackedMode(app) == "Special")
         {
             feedback.ForeColor = Color.FromArgb(25, 135, 84);
+            if (!TryActivateTrackedProcess(app)) { feedback.Text="专用实例仍在运行，请查看进程树。"; return; }
             feedback.Text = "已切回 " + app.Name + " 的专用浏览器窗口。";
             return;
         }
@@ -1587,8 +1608,8 @@ internal sealed class BasketForm : Form
             LogEvent("launch.request", app.Adapter + "; mode=Special");
             ProxyProfile proxy = GetProxy(true);
             enteredNetwork = proxySession.Enter();
-            if (app.Adapter == "Codex") launchedProcessIds[app.Id] = PackagedProxy.Start(proxy.Host, proxy.Port, proxy.Type, app.Arguments, false);
-            else LaunchApp(app, proxy);
+            LaunchDedicated(app, proxy);
+            RememberBirth(app.Id);
             launchedModes[app.Id] = "Special";
             feedback.ForeColor = Color.FromArgb(25, 135, 84);
             feedback.Text = app.Adapter == "Codex"
@@ -1631,6 +1652,11 @@ internal sealed class BasketForm : Form
         if (launchInProgress || networkSwitchInProgress || launchReceiptPending) return;
         BasketApp app = GetSelectedApp();
         if (app == null) return;
+        if (app.Adapter!="Browser" && HasTree(app))
+        {
+            feedback.Text="上次专用进程树尚未退出或状态未知，请先查看进程树。";
+            return;
+        }
         if (app.Adapter != "Browser" && IsAppRunning(app))
         {
             MessageBox.Show(this, app.Name + " 已经在运行，箩筐不会再次发起启动。\n\n如需切换为普通方式，请先正常退出该应用，等状态变为“未运行”后再启动。", "已阻止重复启动", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -1651,6 +1677,7 @@ internal sealed class BasketForm : Form
             ProxyRestoreResult restore = proxySession.Restore("normal-launch");
             LogEvent("launch.request", app.Adapter + "; mode=Normal");
             launchedProcessIds[app.Id] = LaunchAppNormally(app);
+            RememberBirth(app.Id);
             launchedModes[app.Id] = "Normal";
             LogEvent("launch.accepted", "pid=" + launchedProcessIds[app.Id] + "; appReady=unverified; routing=unverified");
             feedback.ForeColor = Color.FromArgb(39, 48, 61);
@@ -1689,13 +1716,15 @@ internal sealed class BasketForm : Form
         return process.Id;
     }
 
-    private void LaunchApp(BasketApp app, ProxyProfile profile)
+    private void LaunchApp(BasketApp app, ProxyProfile profile, LaunchTree tree)
     {
         if (app.Adapter == "Codex") throw new InvalidOperationException("Codex 必须使用系统应用入口。");
         string executable = ResolveAppExecutable(app, true);
         if (!File.Exists(executable)) throw new FileNotFoundException("程序文件不存在", executable);
-        string chromiumProxy = (profile.Type == "SOCKS5" ? "socks5://" : "http://") + profile.Host + ":" + profile.Port;
-        string environmentProxy = (profile.Type == "SOCKS5" ? "socks5h://" : "http://") + profile.Host + ":" + profile.Port;
+        string host = profile.Host.Trim('[',']');
+        if(host.Contains(":")) host="["+host+"]";
+        string chromiumProxy = (profile.Type == "SOCKS5" ? "socks5://" : "http://") + host + ":" + profile.Port;
+        string environmentProxy = (profile.Type == "SOCKS5" ? "socks5h://" : "http://") + host + ":" + profile.Port;
         List<string> args = new List<string>();
         if (!String.IsNullOrWhiteSpace(app.Arguments)) args.Add(app.Arguments);
         if (app.Adapter == "Browser")
@@ -1707,21 +1736,13 @@ internal sealed class BasketForm : Form
         if (app.Adapter == "Browser" || app.Adapter == "Discord")
         {
             args.Add("--proxy-server=" + QuoteIfNeeded(chromiumProxy));
-            args.Add("--proxy-bypass-list=localhost;127.0.0.1;[::1]");
+            args.Add("--proxy-bypass-list="+LaunchTree.Bypass(tree.Lan,true));
             args.Add("--disable-quic");
         }
 
-        ProcessStartInfo info = new ProcessStartInfo();
-        info.FileName = executable;
-        info.Arguments = String.Join(" ", args.ToArray());
-        info.WorkingDirectory = Directory.Exists(app.WorkingDirectory) ? app.WorkingDirectory : Path.GetDirectoryName(executable);
-        info.UseShellExecute = false;
-        foreach (string key in new string[] { "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy" }) info.EnvironmentVariables[key] = environmentProxy;
-        info.EnvironmentVariables["NO_PROXY"] = "localhost,127.0.0.1,::1";
-        info.EnvironmentVariables["no_proxy"] = "localhost,127.0.0.1,::1";
-        Process process = Process.Start(info);
-        if (process == null) throw new InvalidOperationException("系统没有返回启动进程。");
-        launchedProcessIds[app.Id] = process.Id;
+        string cwd = Directory.Exists(app.WorkingDirectory) ? app.WorkingDirectory : Path.GetDirectoryName(executable);
+        launchedProcessIds[app.Id] = PackagedProxy.LaunchVerified(executable,String.Join(" ",args.ToArray()),environmentProxy,
+            null,tree.Id,true,tree.Id,tree.Lan,cwd);
     }
 
     private static int ActivateCodex(string arguments)
@@ -2091,7 +2112,7 @@ internal sealed class BasketForm : Form
         {
             using (Process process = Process.GetProcessById(processId))
             {
-                if (process.HasExited || process.MainWindowHandle == IntPtr.Zero) return false;
+                if (!SameLaunch(app,process) || process.MainWindowHandle == IntPtr.Zero) return false;
                 ShowWindow(process.MainWindowHandle, 9);
                 return SetForegroundWindow(process.MainWindowHandle);
             }

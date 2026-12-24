@@ -2,7 +2,7 @@
 
 一个面向 Windows 的应用级代理启动辅助工具。它可以从已安装应用、桌面快捷方式、文件或正在运行的程序中选择应用，再以“专用代理”或“普通网络”方式逐个启动。
 
-> 当前版本：v0.1.11（测试版）
+> v0.1.12 为[预发布测试版](https://github.com/alsoup12-creator/AppAccelerationBasket/releases/tag/v0.1.12)。[当前正式版](https://github.com/alsoup12-creator/AppAccelerationBasket/releases/latest)仍可下载。专用模式会临时关闭系统代理，其他应用可能断线。
 
 ## 它解决什么问题
 
@@ -22,6 +22,13 @@
 - 阻止非浏览器应用被重复启动。
 - 修改 Windows 用户代理前自动备份。恢复时若原来的本机代理端口不可连接，保留当前网络。
 - “恢复系统代理”和“恢复专用加速”可独立切换系统网络，无需选择或重新启动应用；顶部显示当前模式。
+
+## 进程树与直连例外
+
+1. 先正常退出目标应用及其托盘实例。选中应用，点底部“进程树”。如需访问可信局域网服务，输入单个私网 IPv4 地址，多个地址用英文逗号分隔，最多 32 个。每项适用于该地址的全部端口。留空仅请求绕过本机。点击“确认保存”，下次专用启动生效。
+2. 点击“专用加速启动”。箩筐在程序开始运行前为它设置代理环境并加入 Windows 作业。通常新创建的后代会继承环境，无需单独添加。应用可以覆盖环境，独立服务、已有实例和自行联网的客户端可能绕过代理。作业登记失败会取消这次新启动。
+3. 再次打开“进程树”，点击“刷新快照”。上方显示最近一次专用启动使用的代理和直连例外。下方按进程显示已建立的 TCP 连接数量。代理使用域名时，端点可能显示为未知。端口可达只说明能建立连接，不能证明转发成功。启动器退出后仍可跟踪作业内存活的后代。
+4. 看到代理不可达提示时，检查代理服务并暂停敏感操作。此模式不阻断程序自行直连。退出箩筐不会自动结束已启动的应用。
 
 ## 兼容性说明
 
@@ -50,7 +57,7 @@ Codex 的 ChatGPT 登录可能打开另一个浏览器窗口。Codex 进程上�
 
 ## 下载和使用
 
-1. 在 [v0.1.11 发布页](https://github.com/alsoup12-creator/AppAccelerationBasket/releases/tag/v0.1.11) 下载 `AppAccelerationBasket-v0.1.11-windows-x64.zip`。
+1. 在 [v0.1.12 发布页](https://github.com/alsoup12-creator/AppAccelerationBasket/releases/tag/v0.1.12) 下载 `AppAccelerationBasket-v0.1.12-windows-x64.zip`。
 2. 解压压缩包，不要直接在 ZIP 内运行。
 3. 先启动自己的 VPN，并确认它提供的本地 HTTP 或 SOCKS5 地址和端口。
 4. 打开 `应用加速箩筐.exe`。
@@ -87,10 +94,13 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 
 运行 `tests\run-tests.ps1` 可验证代理会话与界面交互。测试使用模拟系统设置和本机测试端口，并只读核对真实 Windows 代理未改变；不证明目标应用的实际线路。
 
+运行 `tests\run-tree.ps1` 可使用系统自带的 curl.exe 和本机模拟代理验证多代进程、独立进程、私网例外、失联提示及普通启动。无需真实代理账号。
+
 ## 项目结构
 
 ```text
 src/AppAccelerationBasket.cs   主程序源码
+src/LaunchTree.cs              进程树与连接快照
 src/AppAccelerationBasket.manifest  Windows 缩放设置
 build.ps1                      本地构建脚本
 使用说明.txt                   中文操作说明
@@ -113,8 +123,8 @@ LICENSE                        开源许可证
 
 本项目是独立的第三方工具，与 OpenAI、Codex、Veee、Google、Microsoft 或其他被识别的软件厂商没有隶属、赞助或官方合作关系。相关名称和商标归各自权利人所有。
 
-## v0.1.2 运行记录
+## 运行记录
 
-基于已试用的 dev9。右下角“查看运行日志”可打开本地记录。启动后约 90 秒采样进程树 TCP 连接，不代表所有流量或 UDP 覆盖。浏览器控制与电脑控制进一步适配暂缓。日志可能包含本机路径和代理地址，分享前请脱敏。
+右下角“日志”可打开本地记录。Codex 专用启动后约 90 秒采样进程树 TCP 连接，不代表所有流量或 UDP 覆盖。浏览器控制与电脑控制进一步适配暂缓。日志可能包含本机路径和代理地址，分享前请脱敏。
 
 构建还包含 `src/PackagedProxy.cs`（包身份启动、回报和连接采样）与 `src/SystemProxySession.cs`（代理会话和恢复）。退出箩筐恢复系统网络后，已启动 Codex 仍保留其专用代理参数。
