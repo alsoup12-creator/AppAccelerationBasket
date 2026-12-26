@@ -22,9 +22,9 @@ using Microsoft.Win32;
 [assembly: AssemblyCompany("alsoup12-creator")]
 [assembly: AssemblyProduct("应用加速箩筐")]
 [assembly: AssemblyCopyright("Copyright © 2026 alsoup12-creator")]
-[assembly: AssemblyVersion("0.1.25.0")]
-[assembly: AssemblyFileVersion("0.1.25.0")]
-[assembly: AssemblyInformationalVersion("0.1.25")]
+[assembly: AssemblyVersion("0.1.27.0")]
+[assembly: AssemblyFileVersion("0.1.27.0")]
+[assembly: AssemblyInformationalVersion("0.1.27")]
 
 internal static class Program
 {
@@ -264,7 +264,7 @@ internal sealed partial class BasketForm : Form
         stateFile = Path.Combine(stateDirectory, "basket.json");
         backupFile = Path.Combine(stateDirectory, "windows-proxy-backup.json");
         browserProfilesDirectory = Path.Combine(stateDirectory, "browser-profiles");
-        LogEvent("session.start", "version=0.1.25; proxyUnchanged=true");
+        LogEvent("session.start", "version=0.1.27; proxyUnchanged=true");
         proxySession = session ?? new SystemProxySession(Path.Combine(stateDirectory, "proxy-session-dev8.json"), WinInetProxy.Read, WinInetProxy.WriteFlags, LogEvent);
         ProxyRestoreResult startupRestore = ProxyRestoreResult.NoSession;
         try { startupRestore = proxySession.Restore("startup-recovery"); }
@@ -287,7 +287,7 @@ internal sealed partial class BasketForm : Form
 
     private void BuildInterface()
     {
-        Text = "应用加速箩筐 v0.1.25 增强版 · 预览";
+        Text = "应用加速箩筐 v0.1.27 增强版 · 预览";
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(900, 728);
         MinimumSize = SizeFromClientSize(new Size(900, 640));

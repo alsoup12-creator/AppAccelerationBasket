@@ -8,7 +8,7 @@ function Read-BasketSnapshot {
     if($LASTEXITCODE -or !$r.ok -or $r.schema -ne 2){throw "无法读取本次观察记录 ($($r.code))"}
     $r.data
 }
-if((Read-BasketSnapshot status).version -ne '0.1.25'){throw '请检查配套版本'}
+if((Read-BasketSnapshot status).version -ne '0.1.27'){throw '请检查配套版本'}
 $apps=@(Read-BasketSnapshot apps | Where-Object name -eq $Name)
 if($apps.Count -ne 1 -or !$apps[0].reviewActive){throw '请确认名称唯一，并在该项右键开启关联分析'}
 $id=$apps[0].id

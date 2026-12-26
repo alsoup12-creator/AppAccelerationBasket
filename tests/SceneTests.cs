@@ -6,6 +6,34 @@ using System.Linq;
 internal static class SceneTests {
     static void Check(bool ok,string message){if(!ok)throw new Exception(message);Console.WriteLine("PASS "+message);}
     [STAThread] static void Main(){
+        var display=new SceneTrace.Row{seen=1,localHttp=2,localSocks=3,loop=4,other=5,udp=6,waitingLocal=7,waiting=8};
+        Check(display.Summary()=="出现 1 次｜HTTP 2 · SOCKS 3 · 其他本机 4 · 非回环 5 · UDP 绑定 6 · 等待建立（本机 / 非回环） 7 / 8","counter labels and values");
+        var overlap=new SceneTrace(1);
+        var verified=new System.Collections.Generic.Dictionary<int,SceneTrace.Row>{{1,overlap.rows["GTA5"]},{2,overlap.rows["Steam"]}};
+        var a=new PackagedProxy.Connection{Pid=1,Address="192.0.2.7",Port=443};
+        var b=new PackagedProxy.Connection{Pid=2,Address="::ffff:192.0.2.7",Port=80};
+        overlap.CheckOverlap(verified,new[]{a});
+        overlap.CheckOverlap(verified,new[]{b});
+        Check(overlap.sharedSamples==0,"do not combine snapshots");
+        b.Connecting=true;overlap.CheckOverlap(verified,new[]{a,b});
+        Check(overlap.sharedSamples==0,"ignore pending address");
+        b.Connecting=false;b.Pid=3;overlap.CheckOverlap(verified,new[]{a,b});
+        Check(overlap.sharedSamples==0,"ignore outside scope");
+        b.Pid=2;overlap.CheckOverlap(verified,new[]{a,b,b});
+        Check(overlap.sharedSamples==1 && overlap.Report().Contains("仅按地址") && !overlap.Report().Contains("192.0.2.7"),"same IP different ports, no address disclosure");
+        a.Address=b.Address="127.0.0.1";overlap.CheckOverlap(verified,new[]{a,b});
+        Check(overlap.sharedSamples==1,"exclude loopback");
+        var pending=new SceneTrace(2);
+        var rowSky=pending.rows["Skydive"];rowSky.seen=1;
+        rowSky.Add("127.0.0.1",15236,true);rowSky.Add("192.0.2.3",443,true);
+        Check(rowSky.localHttp==0 && rowSky.other==0 && rowSky.waiting==1 && rowSky.waitingLocal==1 && pending.Report().Contains("等待建立"),"pending SYN isolated from established");
+        Check(BasketForm.CheckUdpReply(new System.IO.MemoryStream(new byte[]{5,0,0,1,127,0,0,1,0,42})).Contains("接受"),"UDP associate accepted");
+        Check(BasketForm.CheckUdpReply(new System.IO.MemoryStream(new byte[]{5,7,0,1})).Contains("不支持"),"UDP unsupported command");
+        Check(BasketForm.CheckUdpReply(new System.IO.MemoryStream(new byte[]{5,2,0,1})).Contains("拒绝"),"UDP policy refusal");
+        Check(BasketForm.CheckUdpReply(new System.IO.MemoryStream(new byte[]{5,0,0,3,1,97,0,0})).Contains("未返回有效"),"no relay port");
+        bool truncated=false;
+        try{BasketForm.CheckUdpReply(new System.IO.MemoryStream(new byte[]{5,0,0,4,0}));}catch(System.IO.EndOfStreamException){truncated=true;}
+        Check(truncated,"short reply");
         var maple=new SceneTrace(0);
         maple.rows["Steam"].Add("127.0.0.1",15236);
         maple.rows["Steam"].seen=1;
