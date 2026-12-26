@@ -1,0 +1,25 @@
+PASS default off
+PASS GUI cancel
+PASS GUI operation subset
+PASS single GUI approval for two records
+PASS replaced grant rejected
+PASS overlap rejected
+PASS manual record excluded
+PASS unapproved member rejects whole set
+PASS no launch or network grant
+PASS preview before and after without save
+PASS atomic rollback including selection
+PASS batch commit, persisted, untouched third entry
+PASS replay same receipt
+PASS MCP repeated select and reverse changes, same session
+PASS concurrent plans one winner
+PASS task by name defaults to preview only
+PASS task by name outside scope stops
+PASS named task applies and verifies
+PASS GUI revoke invalidates receipts
+PASS audit unavailable ends session without mutation
+PASS expiry with simulated clock boundary
+PASS identity mutation invalidates grant
+PASS new registration not authorized
+PASS audit events without session secret
+PASS restart rejects old grant

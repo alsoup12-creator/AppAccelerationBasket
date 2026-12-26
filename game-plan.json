@@ -1,17 +1,17 @@
 {
-  "id": "9219d029f375424a9eb772bbb4c4a47d",
+  "id": "bcc955bf99b042a7a1e9cd5ffcd87fcd",
   "mode": "proxy",
   "observed": {
-    "treeId": "fd446d3632a844ecb22dbb6515c640d4",
-    "rootPid": 16928,
+    "treeId": "b753b2f688c74a6096c84c4449ded46d",
+    "rootPid": 23336,
     "coverage": "scoped_job_only",
     "rootLive": true,
     "health": "启动握手通过",
     "protocol": "HTTP",
-    "port": 64888,
+    "port": 59485,
     "nodes": [
       {
-        "pid": 16928,
+        "pid": 23336,
         "name": "GameLauncher",
         "role": "root",
         "action": "launch_as_unit",
@@ -19,22 +19,22 @@
         "parentPid": null
       },
       {
-        "pid": 34144,
+        "pid": 28520,
         "name": "GameMain",
         "role": "job_member",
         "action": "inherit_only",
         "networkLibraries": [],
-        "parentPid": 16928
+        "parentPid": 23336
       },
       {
-        "pid": 18372,
+        "pid": 15612,
         "name": "GameHelper",
         "role": "job_member",
         "action": "inherit_only",
         "networkLibraries": [
           "ws2_32.dll"
         ],
-        "parentPid": 34144
+        "parentPid": 28520
       }
     ]
   },
@@ -49,7 +49,7 @@
   "proxy": {
     "protocol": "HTTP",
     "host": "127.0.0.1",
-    "port": 64888
+    "port": 59485
   },
   "exceptions": null,
   "mechanism": "environment_only",

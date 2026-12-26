@@ -35,6 +35,8 @@ internal static class Cli {
     static object Schema(string key) {
         switch(key) {
         case "port": return new {type="integer",minimum=1,maximum=65535};
+        case "enable": case "disable": return new {type="string",pattern="^(-|[a-f0-9]{32}(,[a-f0-9]{32}){0,23})$",description="CSV of approved ids, or - for no change"};
+        case "select": return new {type="string",pattern="^(-|[a-f0-9]{32})$"};
         case "mode": return new {type="string",@enum=new[]{"proxy","direct"}}; case "protocol": return new {type="string",@enum=new[]{"HTTP","SOCKS5"}};
         case "host": return new {type="string",@enum=new[]{"127.0.0.1","::1"}};
         case "lan": return new {type="string",maxLength=511,description="Comma-separated private IPv4s, or clear"};
@@ -43,7 +45,7 @@ internal static class Cli {
     }
     static object Tool(string op) {
         string[] names=Wire.Fields(op);
-        return new {name=op,description=new[]{"Read preview status","List entries and scoped approvals","Last manual handshake, passive","Read last dedicated job","Dedicated launch once, explicit consent only","Read one entry","Read redacted app proxy and draft","Read approved registration candidates and draft permission","Discover supported operations","Select entry","Enable entry","Disable future launches","Remove registration only","Register GUI-approved candidate","Launch normally once without changing system network","Set private IPv4 bypass list for next launch","Stage local proxy proposal for human review only","Preview per-app route for next launch","Start once requesting direct access","Cancel remaining route grants, leave processes untouched","Read scoped job and network component hints"}[Array.IndexOf(Wire.Ops,op)],
+        return new {name=op,description=new[]{"Read preview status","List entries and scoped approvals","Last manual handshake, passive","Read last dedicated job","Dedicated launch once, explicit consent only","Read one entry","Read redacted app proxy and draft","Read approved registration candidates and draft permission","Discover supported operations","Select entry","Enable entry","Disable future launches","Remove registration only","Register GUI-approved candidate","Launch normally once without changing system network","Set private IPv4 bypass list for next launch","Stage local proxy proposal for human review only","Preview per-app route for next launch","Start once requesting direct access","Cancel remaining route grants, leave processes untouched","Read scoped job and network component hints","Read current GUI-approved task scope and enabled states","Preview explicit changes within this session, - leaves a field alone","Commit one reviewed plan for next launch, no process changes"}[Array.IndexOf(Wire.Ops,op)],
             annotations=new {readOnlyHint=!Wire.WriteOp(op),destructiveHint=op=="remove",idempotentHint=true},
             inputSchema=new {type="object",properties=names.ToDictionary(n=>n,n=>Schema(n)),required=names,additionalProperties=false}};
     }
@@ -65,7 +67,7 @@ internal static class Cli {
         if(method=="initialize") {
             string v=Get(p,"protocolVersion") as string;
             if(!new[]{"2024-11-05","2025-03-26","2025-06-18","2025-11-25"}.Contains(v)) v="2025-06-18";
-            result=new {protocolVersion=v,capabilities=new {tools=new {}},serverInfo=new {name="basket",version="0.1.15"}};
+            result=new {protocolVersion=v,capabilities=new {tools=new {}},serverInfo=new {name="basket",version="0.1.17"}};
             initialized=true;
         } else if(method=="ping") result=new {};
         else if(!initialized) return Error(id,-32002,"Initialize first");

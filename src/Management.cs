@@ -22,7 +22,9 @@ internal sealed partial class BasketForm {
     bool reviewing;
     string diskRevision;
     string Revision() {
-        if(!File.Exists(stateFile)) return "";
+        try {File.GetAttributes(stateFile);}
+        catch(FileNotFoundException) {return "";}
+        catch(DirectoryNotFoundException) {return "";}
         using(var h=System.Security.Cryptography.SHA256.Create())
             return Convert.ToBase64String(h.ComputeHash(File.ReadAllBytes(stateFile)));
     }
@@ -51,7 +53,7 @@ internal sealed partial class BasketForm {
 #if FIXTURE
         if(a!=null && a.Path==Application.ExecutablePath) return true;
 #endif
-        return !ProtectedEntry(a) && !vpnPrograms.Any(v=>String.Equals(v.Path,a.Path,StringComparison.OrdinalIgnoreCase));
+        return a!=null && !a.ManualOnly && !ProtectedEntry(a) && !vpnPrograms.Any(v=>String.Equals(v.Path,a.Path,StringComparison.OrdinalIgnoreCase));
     }
     string IdentityOf(BasketApp a,string op) {
         if(op=="draft") return LineKey(GetProxy(false));
@@ -76,7 +78,7 @@ internal sealed partial class BasketForm {
         permits.Add(p);
         return true;
     }
-    void RevokeAll() {
+    void RevokeAll() { EndTask("revoked");
         permits.Clear(); foreach(var job in routeJobs.Values) revoked.Add(job); proposal=null;
         Audit("revoke-all","local","-");
         feedback.Text="已撤销全部 AI 授权并丢弃草稿";
@@ -86,7 +88,7 @@ internal sealed partial class BasketForm {
         var selected=GetSelectedApp();
         return new {id=a.Id,name=a.Name,adapter=a.Adapter,enabled=a.Enabled,tracked=HasTree(a),
             selected=selected==a,trackedRootRunning=IsTrackedLaunchRunning(a),lastMode=GetTrackedMode(a),lan=a.Lan??"",customArguments=!String.IsNullOrEmpty(a.Arguments),
-            manageable=Managed(a),eligible=launchable,normalSupported=launchable,dedicatedReady=launchable&&Ready(GetProxy(false)),
+            manualOnly=a.ManualOnly,manageable=Managed(a),eligible=launchable,normalSupported=launchable,dedicatedReady=launchable&&Ready(GetProxy(false)),
             launchRestriction=launchable?null:(!a.Enabled?"disabled":"gui_only"),
             approval=permits.Where(x=>x.op=="launch" && x.app==a).Select(x=>x.key).FirstOrDefault(),permissions=permits.Where(x=>x.app==a).ToDictionary(x=>x.op,x=>x.key)};
     }
@@ -251,7 +253,7 @@ internal sealed partial class BasketForm {
     }
     void MenuAction(ContextMenuStrip menu,string title,Action action) {
         menu.Items.Add(title,null,delegate {
-            if(reviewing || launchInProgress || networkSwitchInProgress) return;
+            if(reviewing || launchInProgress || networkSwitchInProgress || (stateBlocked && title!="重试读取当前应用列表")) return;
             reviewing=true;
             try { action(); } catch { feedback.Text="操作失败，请检查配置与文件权限"; }
             finally { reviewing=false; }

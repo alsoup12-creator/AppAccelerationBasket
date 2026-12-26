@@ -23,7 +23,7 @@ internal sealed partial class BasketForm {
         launchedModes[app.Id]="Special";
     }
     bool Eligible(BasketApp a) {
-        if(a==null || !a.Enabled || !Wire.Id(a.Id) || !String.IsNullOrEmpty(a.Arguments) ||
+        if(a==null || a.ManualOnly || !a.Enabled || !Wire.Id(a.Id) || !String.IsNullOrEmpty(a.Arguments) ||
            apps.Count(x=>x.Id==a.Id)!=1 || !String.Equals(Path.GetDirectoryName(a.Path),a.WorkingDirectory,StringComparison.OrdinalIgnoreCase)) return false;
 #if FIXTURE
         return a.Adapter=="Generic" && (a.Path==Path.Combine(Application.StartupPath,"GameLauncher.exe") || a.Path==Path.Combine(Application.StartupPath,"NormalFixture.exe") || a.Path==Path.Combine(Application.StartupPath,"DirectFixture.exe"));
@@ -53,6 +53,11 @@ internal sealed partial class BasketForm {
     bool Audit(string action,string id,string key) {
         try {
             Directory.CreateDirectory(stateDirectory);
+            if(action.StartsWith("denied-",StringComparison.Ordinal)) id="unverified";
+            if(Wire.Id(key)) {
+                using(var hash=System.Security.Cryptography.SHA256.Create())
+                    key="ref-"+BitConverter.ToString(hash.ComputeHash(Wire.Utf8.GetBytes(key)),0,8).Replace("-","");
+            }
             File.AppendAllText(Path.Combine(stateDirectory,"ai-audit.log"),DateTime.UtcNow.ToString("o")+" "+action+" "+id+" "+key+Environment.NewLine);
             return true;
         } catch { return false; }
@@ -60,18 +65,19 @@ internal sealed partial class BasketForm {
     void Grant(BasketApp a) { Allow(a,"launch"); }
     internal void EnableControl() {
         if(new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator)) {
-            feedback.Text="管理员模式下 AI 控制已禁用"; return;
+            RecoveryMenu(appList.ContextMenuStrip=new ContextMenuStrip()); if(!stateBlocked) feedback.Text="管理员模式下 AI 控制已禁用"; return;
         }
         var menu=appList.ContextMenuStrip=new ContextMenuStrip();
-        AddManagementMenu(menu);
+        AddManagementMenu(menu); RecoveryMenu(menu); TaskMenu(menu);
         for(int i=0;i<4;i++) new Thread(Serve){IsBackground=true}.Start();
     }
     string ExecuteControl(string[] a) {
         if(!Wire.Valid(a)) return Wire.Result("invalid_arguments");
-        var p=GetProxy(false);
+        if(stateBlocked && a[0]!="status" && a[0]!="capabilities") return Wire.Result("load_failed"); var p=GetProxy(false);
         Prune();
         switch(a[0]) {
-            case "status": return Wire.Result("ok",new {version="0.1.15",pid=Process.GetCurrentProcess().Id,apps=apps.Count,launchInProgress,networkSwitchInProgress,sessionActive=proxySession.Active,networkWrite=false});
+            case "session": case "batch-preview": case "batch-apply": return TaskControl(a);
+            case "status": return Wire.Result("ok",new {version="0.1.17",pid=Process.GetCurrentProcess().Id,apps=stateBlocked?(int?)null:apps.Count,loadShape,loadError,retryRequired=stateBlocked,launchInProgress,networkSwitchInProgress,sessionActive=proxySession.Active,networkWrite=false});
             case "diagnose":
                 bool current=checkedLine==LineKey(p);
                 return Wire.Result("ok",new {protocol=p.Type,port=p.Port,local=IsLoopback(p.Host),lastHandshake=current?(handshake?"passed":"failed"):"unknown",utc=current?checkedAt:null,activeProbe=false,readyForApproval=Ready(p)});

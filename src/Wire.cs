@@ -12,8 +12,8 @@ using Map=System.Collections.Generic.Dictionary<string,object>;
 
 internal static class Wire {
     internal static readonly Encoding Utf8=new UTF8Encoding(false,true);
-    internal static readonly string[] Ops={"status","apps","diagnose","tree","launch","config","proxy","pending","capabilities","select","enable","disable","remove","register","normal","configure","draft","plan","direct","revoke","evidence"};
-    internal static readonly string Pipe="Basket.015."+WindowsIdentity.GetCurrent().User.Value+"."+Process.GetCurrentProcess().SessionId+"."+
+    internal static readonly string[] Ops={"status","apps","diagnose","tree","launch","config","proxy","pending","capabilities","select","enable","disable","remove","register","normal","configure","draft","plan","direct","revoke","evidence","session","batch-preview","batch-apply"};
+    internal static readonly string Pipe="Basket.017."+WindowsIdentity.GetCurrent().User.Value+"."+Process.GetCurrentProcess().SessionId+"."+
         BitConverter.ToString(System.Security.Cryptography.SHA256.Create().ComputeHash(Utf8.GetBytes(AppDomain.CurrentDomain.BaseDirectory.ToUpperInvariant()))).Substring(0,23);
     internal static JavaScriptSerializer Json { get { return new JavaScriptSerializer{MaxJsonLength=524288,RecursionLimit=16}; } }
     internal static string Result(string code,object data=null) {
@@ -24,7 +24,7 @@ internal static class Wire {
         return Guid.TryParseExact(value,"N",out g) && g.ToString("N")==value;
     }
     internal static string[] Fields(string op) {
-        switch(op) {
+        switch(op) { case "batch-preview": return new[]{"session","enable","disable","select"}; case "batch-apply": return new[]{"session","plan"};
         case "plan": return new[]{"id","mode"}; case "evidence": case "tree": case "config": return new[]{"id"};
         case "draft": return new[]{"approval","protocol","host","port"};
         case "configure": return new[]{"id","approval","lan"};
@@ -33,15 +33,17 @@ internal static class Wire {
         default: return new string[0];
         }
     }
-    internal static bool WriteOp(string op) { return Fields(op).Contains("approval"); }
+    internal static bool WriteOp(string op) { return op=="batch-apply" || Fields(op).Contains("approval"); }
     internal static bool Valid(string[] a) {
         if(a==null || a.Length==0 || !Ops.Contains(a[0])) return false;
         var fields=Fields(a[0]);
-        if(a.Length!=fields.Length+1) return false;
+        if(a.Length!=fields.Length+1 || (a[0]=="batch-preview" && a.Sum(x=>x==null?0:x.Length)>960)) return false;
         for(int i=0;i<fields.Length;i++) {
             string s=a[i+1];
             if(s==null) return false;
             switch(fields[i]) {
+            case "enable": case "disable": if(s!="-" && (s.Length>791 || !s.Split(',').All(Id))) return false; break;
+            case "select": if(s!="-" && !Id(s)) return false; break;
             case "lan": if(s!="clear" && (s.Length==0 || s.Length>511 || s.Any(c=>"0123456789.,".IndexOf(c)<0))) return false; break;
             case "mode": if(s!="proxy" && s!="direct") return false; break; case "protocol": if(s!="HTTP" && s!="SOCKS5") return false; break;
             case "host": if(s!="127.0.0.1" && s!="::1") return false; break;

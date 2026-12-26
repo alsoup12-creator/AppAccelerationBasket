@@ -22,9 +22,9 @@ using Microsoft.Win32;
 [assembly: AssemblyCompany("alsoup12-creator")]
 [assembly: AssemblyProduct("应用加速箩筐")]
 [assembly: AssemblyCopyright("Copyright © 2026 alsoup12-creator")]
-[assembly: AssemblyVersion("0.1.15.0")]
-[assembly: AssemblyFileVersion("0.1.15.0")]
-[assembly: AssemblyInformationalVersion("0.1.15")]
+[assembly: AssemblyVersion("0.1.17.0")]
+[assembly: AssemblyFileVersion("0.1.17.0")]
+[assembly: AssemblyInformationalVersion("0.1.17")]
 
 internal static class Program
 {
@@ -70,7 +70,7 @@ internal sealed class BasketApp
     public string WorkingDirectory { get; set; }
     public string Adapter { get; set; }
     public string Lan { get; set; }
-    public bool Enabled { get; set; }
+    public bool Enabled { get; set; } public bool ManualOnly { get; set; }
 }
 
 internal sealed class SavedState
@@ -243,7 +243,7 @@ internal sealed partial class BasketForm : Form
     [DllImport("user32.dll")]
     private static extern bool IsIconic(IntPtr window);
 
-    public BasketForm() : this(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AppAccelerationBasket.AI015"), null, null) { }
+    public BasketForm() : this(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AppAccelerationBasket.AI017"), null, null) { }
 
     internal BasketForm(string directory, SystemProxySession session, Action<string, string> logger)
     {
@@ -252,7 +252,7 @@ internal sealed partial class BasketForm : Form
         stateFile = Path.Combine(stateDirectory, "basket.json");
         backupFile = Path.Combine(stateDirectory, "windows-proxy-backup.json");
         browserProfilesDirectory = Path.Combine(stateDirectory, "browser-profiles");
-        LogEvent("session.start", "version=0.1.15; proxyUnchanged=true");
+        LogEvent("session.start", "version=0.1.17; proxyUnchanged=true");
         proxySession = session ?? new SystemProxySession(Path.Combine(stateDirectory, "proxy-session-dev8.json"), WinInetProxy.Read, WinInetProxy.WriteFlags, LogEvent);
         ProxyRestoreResult startupRestore = ProxyRestoreResult.NoSession;
         try { startupRestore = proxySession.Restore("startup-recovery"); }
@@ -275,7 +275,7 @@ internal sealed partial class BasketForm : Form
 
     private void BuildInterface()
     {
-        Text = "应用加速箩筐 v0.1.15 任务路由预览版";
+        Text = "应用加速箩筐 v0.1.17 管理会话预览版";
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(900, 728);
         MinimumSize = SizeFromClientSize(new Size(900, 640));
@@ -703,13 +703,11 @@ internal sealed partial class BasketForm : Form
     private void LoadState()
     {
         loading = true;
-        SavedState saved = null;
-        try
-        {
-            string rev=Revision(); if (File.Exists(stateFile)) saved = new JavaScriptSerializer().Deserialize<SavedState>(File.ReadAllText(stateFile, Encoding.UTF8)); if(rev=="" || saved!=null) diskRevision=rev;
-        }
-        catch { }
-        if (saved == null) saved = new SavedState();
+        SavedState saved;
+        try { saved=ParseState(); }
+        catch(Exception ex) { BlockState(ex); return; }
+        stateBlocked=false; loadError=null;
+        apps.Clear(); vpnPrograms.Clear();
         if (saved.Proxy == null) saved.Proxy = new ProxyProfile { Preset = "Veee", Type = "HTTP", Host = "127.0.0.1", Port = 15236 };
         presetBox.SelectedItem = saved.Proxy.Preset == "自定义代理" ? "自定义代理" : "Veee";
         typeBox.SelectedItem = saved.Proxy.Type == "SOCKS5" ? "SOCKS5" : "HTTP";
@@ -725,37 +723,22 @@ internal sealed partial class BasketForm : Form
         if (selectedVpn != null) vpnBox.SelectedItem = selectedVpn;
         else if (vpnBox.Items.Count > 0) vpnBox.SelectedIndex = 0;
         if (saved.Apps != null) apps.AddRange(saved.Apps.Where(a => a != null && !String.IsNullOrWhiteSpace(a.Path)));
-        bool repairedCodex = false;
-        foreach (BasketApp app in apps.Where(a => a.Adapter == "Generic" && IsDiscordPath(a.Path)))
+        bool legacyAdjusted = false;
+        foreach (BasketApp app in apps.Where(a => !a.ManualOnly && a.Adapter == "Generic" && IsDiscordPath(a.Path)))
         {
             app.Adapter = "Discord";
             app.Name = "Discord";
-            repairedCodex = true;
-        }
-        if (apps.Any(a => a.Adapter == "Codex"))
-        {
-            try
-            {
-                currentCodexExecutable = FindCodexExecutable();
-                foreach (BasketApp app in apps.Where(a => a.Adapter == "Codex"))
-                {
-                    if (!String.Equals(app.Path, currentCodexExecutable, StringComparison.OrdinalIgnoreCase))
-                    {
-                        app.Path = currentCodexExecutable;
-                        app.WorkingDirectory = Path.GetDirectoryName(currentCodexExecutable);
-                        repairedCodex = true;
-                    }
-                }
-            }
-            catch { }
+            legacyAdjusted = true;
         }
         loading = false;
         RebuildList();
-        if (repairedCodex && diskRevision!=null) SaveState();
+        if (legacyAdjusted) feedback.Text="已在内存兼容旧登记";
+        if(loadShape=="singleton") feedback.Text="已兼容旧版单项列表，读取 1 条";
+        if(loadShape=="missing" && String.IsNullOrEmpty(feedback.Text)) feedback.Text="独立配置尚无列表。右键列表可合并导入旧登记。";
     }
 
     private void SaveState()
-    {
+    { if(stateBlocked) throw new IOException("配置读取失败，禁止写入");
         if (loading) return;
         Directory.CreateDirectory(stateDirectory);
         VpnProgram selectedVpn = vpnBox.SelectedItem as VpnProgram;
@@ -1050,7 +1033,7 @@ internal sealed partial class BasketForm : Form
     }
 
     private void RefreshEverything()
-    {
+    { if(stateBlocked) return;
         ProxyProfile proxy = null;
         try { proxy = GetProxy(true); } catch { }
         bool ownBackup = File.Exists(backupFile);
@@ -1079,7 +1062,7 @@ internal sealed partial class BasketForm : Form
         else
             SetValue(proxyValue, proxy.Type + "   " + proxy.Host + ":" + proxy.Port, InstrumentText);
         BasketApp selected = GetSelectedApp();
-        bool selectedRunning = selected != null && selected.Adapter != "Browser" && IsAppRunning(selected);
+        bool selectedRunning = selected != null && !selected.ManualOnly && selected.Adapter != "Browser" && IsAppRunning(selected);
         SetValue(countValue, selected == null ? "未选择应用" : selected.Name, InstrumentText);
 
         if (launchInProgress)
@@ -1110,9 +1093,9 @@ internal sealed partial class BasketForm : Form
         }
 
         bool networkBusy = launchInProgress || networkSwitchInProgress;
-        launchButton.Enabled = !networkBusy && !launchReceiptPending && proxy != null && selected != null && selected.Enabled && !selectedRunning;
+        launchButton.Enabled = !networkBusy && !launchReceiptPending && proxy != null && selected != null && !selected.ManualOnly && selected.Enabled && !selectedRunning;
         launchButton.BackColor = launchButton.Enabled ? Signal : Color.FromArgb(224, 225, 218);
-        normalLaunchButton.Enabled = !networkBusy && !launchReceiptPending && selected != null && selected.Enabled && !selectedRunning;
+        normalLaunchButton.Enabled = !networkBusy && !launchReceiptPending && selected != null && !selected.ManualOnly && selected.Enabled && !selectedRunning;
         restoreButton.Enabled = !networkBusy && (ownBackup || proxySession.Active || dedicatedNetwork);
         resumeButton.Enabled = !networkBusy && networkKnown && proxy != null && !dedicatedNetwork;
         resumeButton.Text = networkSwitchInProgress ? "正在切换，请稍候…" : "恢复专用加速";
@@ -1138,7 +1121,7 @@ internal sealed partial class BasketForm : Form
             string imageKey = app.Id;
             try
             {
-                Icon icon = Icon.ExtractAssociatedIcon(app.Path);
+                Icon icon = app.ManualOnly ? null : Icon.ExtractAssociatedIcon(app.Path);
                 icons.Images.Add(imageKey, icon ?? SystemIcons.Application);
             }
             catch { icons.Images.Add(imageKey, SystemIcons.Application); }
@@ -1178,7 +1161,7 @@ internal sealed partial class BasketForm : Form
     }
 
     private string DescribeState(BasketApp app)
-    { if(!app.Enabled) return "已禁用";
+    { if(app.ManualOnly) return "历史登记 · 仅显示"; if(!app.Enabled) return "已禁用";
         LaunchTree tracked;
         if (trees.TryGetValue(app.Id,out tracked)) {
             try {
@@ -1573,7 +1556,7 @@ internal sealed partial class BasketForm : Form
     {
         if (launchInProgress || networkSwitchInProgress || launchReceiptPending) return;
         BasketApp app = GetSelectedApp();
-        if (app == null || !app.Enabled) return;
+        if (app == null || app.ManualOnly || !app.Enabled) return;
         if (app.Adapter != "Browser" && IsAppRunning(app))
         {
             MessageBox.Show(this, app.Name + " 已经在运行，箩筐不会再次发起启动。\n\n如需切换线路，请先正常退出该应用，等状态变为“未运行”后再启动。", "已阻止重复启动", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -1649,7 +1632,7 @@ internal sealed partial class BasketForm : Form
     {
         if (launchInProgress || networkSwitchInProgress || launchReceiptPending) return;
         BasketApp app = GetSelectedApp();
-        if (app == null || !app.Enabled) return;
+        if (app == null || app.ManualOnly || !app.Enabled) return;
         if (app.Adapter!="Browser" && HasTree(app))
         {
             feedback.Text="上次专用进程树尚未退出或状态未知，请先查看进程树。";

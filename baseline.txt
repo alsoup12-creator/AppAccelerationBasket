@@ -1,0 +1,11 @@
+array serializer=1 loaded=1 visible=1 revision=True unchanged=True
+singleton serializer=0 loaded=0 visible=0 revision=True unchanged=True
+missingFields serializer=1 loaded=1 visible=1 revision=True unchanged=True
+noPath serializer=1 loaded=0 visible=0 revision=True unchanged=True
+stringList serializer=InvalidOperationException loaded=0 visible=0 revision=False unchanged=True
+rootList serializer=InvalidOperationException loaded=0 visible=0 revision=False unchanged=True
+doubleBom serializer=ArgumentException loaded=0 visible=0 revision=False unchanged=False
+badType serializer=FormatException loaded=0 visible=0 revision=False unchanged=True
+corrupt serializer=ArgumentException loaded=0 visible=0 revision=False unchanged=True
+nullLan serializer=1 loaded=1 visible=1 revision=True unchanged=True
+roundtrip serializer=1 loaded=1 visible=1 revision=True unchanged=True

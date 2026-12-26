@@ -11,7 +11,7 @@ $manifest = Join-Path $projectRoot 'src\AppAccelerationBasket.manifest'
     /reference:System.Windows.Forms.dll /reference:System.Web.Extensions.dll /reference:Microsoft.CSharp.dll `
     "/reference:$wpf\UIAutomationClient.dll" "/reference:$wpf\UIAutomationTypes.dll" "/reference:$wpf\WindowsBase.dll" `
     (Join-Path $PSScriptRoot 'Fixture.cs') (Join-Path $projectRoot 'src\AppAccelerationBasket.cs') `
-    (Join-Path $projectRoot "src\Wire.cs") (Join-Path $projectRoot "src\Management.cs") (Join-Path $projectRoot "src\Control.cs") (Join-Path $projectRoot "src\LaunchTree.cs") (Join-Path $projectRoot "src\PackagedProxy.cs") (Join-Path $projectRoot 'src\SystemProxySession.cs')
+    (Join-Path $projectRoot "src\Wire.cs") (Join-Path $projectRoot "src\Recovery.cs") (Join-Path $projectRoot "src\TaskSession.cs") (Join-Path $projectRoot "src\Management.cs") (Join-Path $projectRoot "src\Control.cs") (Join-Path $projectRoot "src\LaunchTree.cs") (Join-Path $projectRoot "src\PackagedProxy.cs") (Join-Path $projectRoot 'src\SystemProxySession.cs')
 if ($LASTEXITCODE -ne 0) { throw 'UI test compilation failed.' }
 
 $cli = Join-Path $outputDirectory 'basketctl.exe'
@@ -96,11 +96,11 @@ try {
     $messages+=('{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"plan","arguments":{"id":"'+$did+'","mode":"proxy"}}}')
     $messages+=('{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"evidence","arguments":{"id":"'+$did+'"}}}')
     $rpc=@($messages| & $cli mcp | ForEach-Object {ConvertFrom-Json -InputObject $_})
-    Assert-Basket ($rpc.Count -eq 9 -and $rpc[7].result.structuredContent.data.requiresRestart -and $rpc[8].result.structuredContent.data.revoked -and $rpc[1].result.tools.Count -eq 21 -and $rpc[2].result.structuredContent.data.treeId -eq $tree.data.treeId) 'MCP handshake, tools, shared tree'
+    Assert-Basket ($rpc.Count -eq 9 -and $rpc[7].result.structuredContent.data.requiresRestart -and $rpc[8].result.structuredContent.data.revoked -and $rpc[1].result.tools.Count -eq 24 -and $rpc[2].result.structuredContent.data.treeId -eq $tree.data.treeId) 'MCP handshake, tools, shared tree'
     Assert-Basket ($rpc[3].error.code -eq -32602 -and $rpc[4].error.code -eq -32600 -and $rpc[5].error.code -eq -32700 -and $rpc[6].id -eq 5) 'MCP malformed and oversized frames recover'
     Assert-Basket ((Select-String -Path "$state\ai-audit.log" -Pattern ' started ').Count -eq 2) 'two audited starts'
     $cap=(Read-Basket capabilities).data
-    Assert-Basket ($cap.operations.Count -eq 21 -and $cap.applyDraft -eq 'gui_only') 'discover 21 operations'
+    Assert-Basket ($cap.operations.Count -eq 24 -and $cap.applyDraft -eq 'gui_only') 'discover 24 operations'
     $pending=(Read-Basket pending).data
     $c=$pending.registrations[0]
     $cid=$c.id

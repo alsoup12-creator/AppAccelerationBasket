@@ -26,7 +26,7 @@ PASS revoke cancels unused grants
 PASS MCP handshake, tools, shared tree
 PASS MCP malformed and oversized frames recover
 PASS two audited starts
-PASS discover 21 operations
+PASS discover 24 operations
 PASS reject unapproved registration
 PASS register selected candidate ok
 PASS registration replay without duplicate

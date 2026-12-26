@@ -28,7 +28,7 @@ $wpf = Join-Path (Split-Path -Parent $compiler) "WPF"
     /reference:System.Web.Extensions.dll `
     /reference:Microsoft.CSharp.dll `
     "/reference:$wpf\UIAutomationClient.dll" "/reference:$wpf\UIAutomationTypes.dll" "/reference:$wpf\WindowsBase.dll" `
-    $source (Join-Path $projectRoot "src\Wire.cs") (Join-Path $projectRoot "src\Management.cs") (Join-Path $projectRoot "src\Control.cs") (Join-Path $projectRoot "src\LaunchTree.cs") (Join-Path $projectRoot "src\PackagedProxy.cs") (Join-Path $projectRoot "src\SystemProxySession.cs")
+    $source (Join-Path $projectRoot "src\Wire.cs") (Join-Path $projectRoot "src\Recovery.cs") (Join-Path $projectRoot "src\TaskSession.cs") (Join-Path $projectRoot "src\Management.cs") (Join-Path $projectRoot "src\Control.cs") (Join-Path $projectRoot "src\LaunchTree.cs") (Join-Path $projectRoot "src\PackagedProxy.cs") (Join-Path $projectRoot "src\SystemProxySession.cs")
 
 if ($LASTEXITCODE -ne 0) {
     throw "编译失败，退出代码：$LASTEXITCODE"
@@ -37,6 +37,8 @@ if ($LASTEXITCODE -ne 0) {
 $cli = Join-Path $outputDirectory "basketctl.exe"
 & $compiler /nologo /target:exe /platform:x64 /optimize+ /out:$cli /reference:System.Web.Extensions.dll (Join-Path $projectRoot "src\Wire.cs") (Join-Path $projectRoot "src\Cli.cs")
 if ($LASTEXITCODE -ne 0) { throw "CLI build failed" }
-$lines = foreach ($artifact in @($output,$cli)) { "{0}  {1}" -f (Get-FileHash -LiteralPath $artifact).Hash,(Split-Path -Leaf $artifact) }
+$helper=Join-Path $outputDirectory "Invoke-BasketTask.ps1"
+Copy-Item (Join-Path $projectRoot "Invoke-BasketTask.ps1") $helper -Force
+$lines = foreach ($artifact in @($output,$cli,$helper)) { "{0}  {1}" -f (Get-FileHash -LiteralPath $artifact).Hash,(Split-Path -Leaf $artifact) }
 [IO.File]::WriteAllLines($checksum,$lines,[Text.UTF8Encoding]::new($false))
 $lines

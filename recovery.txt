@@ -1,0 +1,25 @@
+PASS emptyList
+PASS missingList
+PASS array
+PASS singleton
+PASS missingFields
+PASS noPath
+PASS stringList
+PASS rootList
+PASS doubleBom
+PASS badType
+PASS corrupt
+PASS nullLan
+PASS failed load blocks overwrite and false zero
+PASS GUI retry after UTF16 repair
+PASS roundtrip
+PASS saved by first process
+PASS second process loaded saved list
+PASS cancel leaves target unchanged
+PASS merge two new entries
+PASS repeat merge no duplicates and source untouched
+PASS target settings preserved and authorizations excluded
+PASS third process loaded merged list
+PASS manual record remains non-controllable
+PASS status count matches GUI
+PASS fourth independent startup GUI rows = CLI status.apps = CLI apps length = 3

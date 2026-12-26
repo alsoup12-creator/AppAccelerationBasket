@@ -11,7 +11,7 @@ $manifest = Join-Path $projectRoot 'src\AppAccelerationBasket.manifest'
     /reference:System.Windows.Forms.dll /reference:System.Web.Extensions.dll /reference:Microsoft.CSharp.dll `
     "/reference:$wpf\UIAutomationClient.dll" "/reference:$wpf\UIAutomationTypes.dll" "/reference:$wpf\WindowsBase.dll" `
     (Join-Path $PSScriptRoot 'TreeTests.cs') (Join-Path $projectRoot 'src\AppAccelerationBasket.cs') `
-    (Join-Path $projectRoot "src\Wire.cs") (Join-Path $projectRoot "src\Management.cs") (Join-Path $projectRoot "src\Control.cs") (Join-Path $projectRoot "src\LaunchTree.cs") (Join-Path $projectRoot "src\PackagedProxy.cs") (Join-Path $projectRoot 'src\SystemProxySession.cs')
+    (Join-Path $projectRoot "src\Wire.cs") (Join-Path $projectRoot "src\Recovery.cs") (Join-Path $projectRoot "src\TaskSession.cs") (Join-Path $projectRoot "src\Management.cs") (Join-Path $projectRoot "src\Control.cs") (Join-Path $projectRoot "src\LaunchTree.cs") (Join-Path $projectRoot "src\PackagedProxy.cs") (Join-Path $projectRoot 'src\SystemProxySession.cs')
 if ($LASTEXITCODE -ne 0) { throw 'UI test compilation failed.' }
 & $uiTest
 if ($LASTEXITCODE -ne 0) { throw 'UI tests failed.' }
