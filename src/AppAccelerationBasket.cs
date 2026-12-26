@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -22,15 +22,21 @@ using Microsoft.Win32;
 [assembly: AssemblyCompany("alsoup12-creator")]
 [assembly: AssemblyProduct("应用加速箩筐")]
 [assembly: AssemblyCopyright("Copyright © 2026 alsoup12-creator")]
-[assembly: AssemblyVersion("0.1.18.0")]
-[assembly: AssemblyFileVersion("0.1.18.0")]
-[assembly: AssemblyInformationalVersion("0.1.18")]
+[assembly: AssemblyVersion("0.1.25.0")]
+[assembly: AssemblyFileVersion("0.1.25.0")]
+[assembly: AssemblyInformationalVersion("0.1.25")]
 
 internal static class Program
 {
     [STAThread]
     private static void Main(string[] args)
     {
+        if(args.Length==1 && args[0]=="--scenes"){
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            Application.Run(new SceneWindow());
+            return;
+        }
         if (PackagedProxy.HandleMode(args)) return;
         if (args.Length == 1 && args[0] == "--basket-self-test")
         {
@@ -258,7 +264,7 @@ internal sealed partial class BasketForm : Form
         stateFile = Path.Combine(stateDirectory, "basket.json");
         backupFile = Path.Combine(stateDirectory, "windows-proxy-backup.json");
         browserProfilesDirectory = Path.Combine(stateDirectory, "browser-profiles");
-        LogEvent("session.start", "version=0.1.18; proxyUnchanged=true");
+        LogEvent("session.start", "version=0.1.25; proxyUnchanged=true");
         proxySession = session ?? new SystemProxySession(Path.Combine(stateDirectory, "proxy-session-dev8.json"), WinInetProxy.Read, WinInetProxy.WriteFlags, LogEvent);
         ProxyRestoreResult startupRestore = ProxyRestoreResult.NoSession;
         try { startupRestore = proxySession.Restore("startup-recovery"); }
@@ -271,17 +277,17 @@ internal sealed partial class BasketForm : Form
             catch (Exception error) { LogEvent("proxy.restore_error", error.GetType().Name); MessageBox.Show(this, error.Message, "网络恢复失败"); e.Cancel = true; }
         };
         FormClosed += delegate { LogEvent("session.close", "restoreHandled=true"); };
-        Disposed += delegate { foreach(var tree in trees.Values) tree.Dispose(); refreshTimer.Dispose(); icons.Dispose(); };
+        Disposed += delegate { StopLane(); foreach(var tree in trees.Values) tree.Dispose(); refreshTimer.Dispose(); icons.Dispose(); };
         LoadState();
         RefreshEverything();
         refreshTimer.Interval = 2500;
-        refreshTimer.Tick += delegate { CheckTrees(); RefreshEverything(); };
+        refreshTimer.Tick += delegate { CheckLane(); CheckTrees(); RefreshEverything(); };
         refreshTimer.Start();
     }
 
     private void BuildInterface()
     {
-        Text = "应用加速箩筐 v0.1.18 管理会话预览版";
+        Text = "应用加速箩筐 v0.1.25 增强版 · 预览";
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(900, 728);
         MinimumSize = SizeFromClientSize(new Size(900, 640));
@@ -390,7 +396,7 @@ internal sealed partial class BasketForm : Form
         testButton.Location = new Point(628, 8);
         testButton.Size = new Size(92, 30);
         StyleLightButton(testButton);
-        testButton.Click += delegate { TestSelectedProxy(true); };
+        testButton.Click += delegate { ChooseProbe(); };
         proxyPanel.Controls.Add(testButton);
 
         detectButton.Text = "读取系统代理";
@@ -1714,7 +1720,7 @@ internal sealed partial class BasketForm : Form
         if (!String.IsNullOrWhiteSpace(app.Arguments)) args.Add(app.Arguments);
         if (app.Adapter == "Browser")
         {
-            string profileDirectory = Path.Combine(browserProfilesDirectory, app.Id);
+            string profileDirectory = BrowserFolder(app,false);
             Directory.CreateDirectory(profileDirectory);
             args.Add("--user-data-dir=" + Quote(profileDirectory));
         }
@@ -1758,25 +1764,32 @@ internal sealed partial class BasketForm : Form
         try { profile = GetProxy(true); }
         catch (Exception error) { MessageBox.Show(this, error.Message, "代理配置错误", MessageBoxButtons.OK, MessageBoxIcon.Error); return false; }
         Cursor = Cursors.WaitCursor;
+        httpsLine=null;
         feedback.ForeColor = Color.FromArgb(93, 103, 116);
         feedback.Text = "正在进行真实代理握手测试……";
-        Application.DoEvents();
+        portStatus="failed";
         try
         {
-            if (profile.Type == "SOCKS5") TestSocks5(profile); else TestHttpConnect(profile); RecordCheck(profile,true);
+            using(var client=OpenProxy(profile))
+            using(var stream=client.GetStream()) {
+                portStatus="connected";
+                if(profile.Type=="SOCKS5") TestSocks5(stream,probeHost);
+                else TestHttpConnect(stream,probeHost);
+            }
+            RecordCheck(profile,true);
             feedback.ForeColor = Color.FromArgb(25, 135, 84);
-            feedback.Text = "代理线路可用。";
+            feedback.Text = "代理已接受到 "+probeHost+":443 的连接请求";
             LogEvent("proxy.handshake", "success=true; notEvidenceOfAppRouting=true");
-            if (showMessage) MessageBox.Show(this, "代理握手成功，可以使用。", "测试成功", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            if (showMessage) MessageBox.Show(this, "代理端口可连接，代理已接受到 "+probeHost+":443 的连接请求。尚未验证应用流量或登录状态。", "测试成功", MessageBoxButtons.OK, MessageBoxIcon.Information);
             SaveState();
             return true;
         }
         catch (Exception error)
         {
             feedback.ForeColor = Color.FromArgb(190, 56, 45);
-            RecordCheck(profile,false); feedback.Text = "代理测试失败。";
+            RecordCheck(profile,false); feedback.Text = portStatus=="connected"?"代理端口已连接，目标握手失败":"代理端口连接失败";
             LogEvent("proxy.handshake", "success=false; type=" + error.GetType().Name);
-            if (showMessage) MessageBox.Show(this, error.Message, "代理测试失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            if (showMessage) MessageBox.Show(this, feedback.Text+"\n"+probeHost+":443\n"+error.Message, "代理测试失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return false;
         }
         finally { Cursor = Cursors.Default; }
@@ -1790,31 +1803,42 @@ internal sealed partial class BasketForm : Form
         client.EndConnect(result); client.ReceiveTimeout = 4000; client.SendTimeout = 4000; return client;
     }
 
-    private static void TestHttpConnect(ProxyProfile profile)
+    private static void TestHttpConnect(NetworkStream stream,string target)
     {
-        using (TcpClient client = OpenProxy(profile)) using (NetworkStream stream = client.GetStream())
+        
         {
-            byte[] request = Encoding.ASCII.GetBytes("CONNECT api.openai.com:443 HTTP/1.1\r\nHost: api.openai.com:443\r\nProxy-Connection: close\r\n\r\n");
+            byte[] request = Encoding.ASCII.GetBytes("CONNECT "+target+":443 HTTP/1.1\r\nHost: "+target+":443\r\nProxy-Connection: close\r\n\r\n");
             stream.Write(request, 0, request.Length);
-            byte[] buffer = new byte[512]; int count = stream.Read(buffer, 0, buffer.Length);
+            byte[] buffer = new byte[8192]; int count=0;
+            var timer=Stopwatch.StartNew();
+            do {
+                if(count==buffer.Length || timer.ElapsedMilliseconds>=4000) throw new IOException("HTTP 代理响应过长或超时");
+                stream.ReadTimeout=Math.Max(1,4000-(int)timer.ElapsedMilliseconds);
+                int n=stream.Read(buffer,count,buffer.Length-count);
+                if(n==0) throw new IOException("HTTP 代理响应不完整");
+                count+=n;
+            }while(!Encoding.ASCII.GetString(buffer,0,count).Contains("\r\n\r\n"));
             string line = Encoding.ASCII.GetString(buffer, 0, count).Split('\n')[0].Trim();
-            if (!line.StartsWith("HTTP/1.1 200") && !line.StartsWith("HTTP/1.0 200")) throw new IOException("HTTP 代理拒绝请求：" + line);
+            if(!System.Text.RegularExpressions.Regex.IsMatch(line,@"^HTTP/1\.[01] 2[0-9]{2}( |$)")) throw new IOException("HTTP 代理未接受连接请求");
         }
     }
 
-    private static void TestSocks5(ProxyProfile profile)
+    private static void TestSocks5(NetworkStream stream,string target)
     {
-        using (TcpClient client = OpenProxy(profile)) using (NetworkStream stream = client.GetStream())
+        
         {
             stream.Write(new byte[] { 5, 1, 0 }, 0, 3);
             byte[] response = ReadExact(stream, 2);
             if (response[0] != 5 || response[1] != 0) throw new IOException("SOCKS5 不支持免密码连接。");
-            byte[] domain = Encoding.ASCII.GetBytes("api.openai.com");
+            byte[] domain = Encoding.ASCII.GetBytes(target);
             byte[] request = new byte[7 + domain.Length];
             request[0] = 5; request[1] = 1; request[2] = 0; request[3] = 3; request[4] = (byte)domain.Length;
             Buffer.BlockCopy(domain, 0, request, 5, domain.Length); request[5 + domain.Length] = 1; request[6 + domain.Length] = 187;
             stream.Write(request, 0, request.Length); response = ReadExact(stream, 4);
-            if (response[0] != 5 || response[1] != 0) throw new IOException("SOCKS5 无法连接 OpenAI，错误码：" + response[1]);
+            if (response[0]!=5 || response[1]!=0 || response[2]!=0) throw new IOException("SOCKS5 目标握手失败，错误码："+response[1]);
+            int length=response[3]==1?4:response[3]==4?16:response[3]==3?ReadExact(stream,1)[0]:0;
+            if(length==0)throw new IOException("SOCKS5 响应地址格式错误");
+            ReadExact(stream,length+2);
         }
     }
 

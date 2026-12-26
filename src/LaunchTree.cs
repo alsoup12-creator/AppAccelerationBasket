@@ -91,19 +91,94 @@ internal sealed class LaunchTree : IDisposable
         throw new Win32Exception();
     }
     internal string AuthorizedImage;
-    bool InScope(Process p) {
-        if(AuthorizedImage==null) return true;
-        string image=p.MainModule.FileName;
-        if(String.Equals(image,AuthorizedImage,StringComparison.OrdinalIgnoreCase)) return true;
-#if FIXTURE
-        return System.IO.Path.GetDirectoryName(image)==System.IO.Path.GetDirectoryName(AuthorizedImage) &&
-            new[]{"GameMain.exe","GameHelper.exe"}.Contains(System.IO.Path.GetFileName(image));
-#else
-        return false;
-#endif
+    internal sealed class Candidate {
+        internal int Pid;
+        internal long Birth;
+        internal string Image;
+    }
+    readonly Dictionary<int,Candidate> approved=new Dictionary<int,Candidate>();
+    Stopwatch reviewClock;
+    internal bool Reviewed {
+        get {
+            if(reviewClock!=null && reviewClock.ElapsedMilliseconds>=600000) ClearReview();
+            return reviewClock!=null;
+        }
+    }
+    internal void ClearReview() {reviewClock=null;approved.Clear();trial.Reset();}
+    internal sealed class TrialWindow {
+        internal sealed class Decision {
+            public string state, reason;
+            public int? pid;
+            public int samples;
+            public int? reviewedSameImage;
+            public string ruleScope;
+            public bool changesApplied=false,routeVerified=false;
+        }
+        int lastPid,streak;
+        long lastMs;
+        internal void Reset(){lastPid=0;streak=0;lastMs=0;}
+        internal Decision Check(long ms,int[] active,bool complete) {
+            if(!complete || active.Length!=1){
+                Reset();
+                return new Decision{state="hold",reason=!complete?"incomplete":active.Length==0?"no_endpoint":"ambiguous"};
+            }
+            if(lastPid!=active[0] || ms-lastMs>5000 || ms<lastMs) Reset();
+            if(streak==0 || ms-lastMs>=400){
+                lastMs=ms;
+                lastPid=active[0];
+                streak=Math.Min(3,streak+1);
+            }
+            return new Decision{state=streak==3?"candidate":"sampling",samples=streak,
+                pid=streak==3?(int?)lastPid:null,reason="single_proxy_endpoint"};
+        }
+    }
+    readonly TrialWindow trial=new TrialWindow();
+    TrialWindow.Decision Observe(Dictionary<int,Row> rows,NetworkSample sample,HashSet<int> live){
+        if(sample==null || !Reviewed)return null;
+        var current=approved.Values.Where(c=>live.Contains(c.Pid) && rows.ContainsKey(c.Pid) &&
+            rows[c.Pid].Birth==c.Birth).ToArray();
+        var candidates=current.Where(c=>sample.Finding(c.Pid)=="proxy_endpoint_seen").Select(c=>c.Pid).ToArray();
+        bool complete=Profile.Type!="DIRECT" && sample.TcpAvailable && current.Length==approved.Count;
+        var decision=trial.Check(reviewClock.ElapsedMilliseconds,candidates,complete);
+        if(decision.pid.HasValue) {
+            var image=approved[decision.pid.Value].Image;
+            decision.reviewedSameImage=current.Count(c=>String.Equals(c.Image,image,StringComparison.OrdinalIgnoreCase));
+            decision.ruleScope="image_path_not_window";
+        }
+        return decision;
+    }
+    internal void Review(IEnumerable<Candidate> candidates) {
+        ClearReview();
+        foreach(var item in candidates) approved.Add(item.Pid,item);
+        if(approved.Count>0) reviewClock=Stopwatch.StartNew();
+    }
+    internal List<Candidate> Candidates(string root,Func<string,bool> allowed) {
+        var list=new List<Candidate>();
+        string folder=System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(root)).TrimEnd('\\')+"\\";
+        if(folder.Length<=3 || folder.StartsWith(@"\\") ||
+           folder.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.Windows)+"\\",StringComparison.OrdinalIgnoreCase)) return list;
+        foreach(int pid in Members()) {
+            try {
+                using(var p=Process.GetProcessById(pid)){
+                    string path=p.MainModule.FileName;
+                    if(!path.StartsWith(folder,StringComparison.OrdinalIgnoreCase) ||
+                       !path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase) || !allowed(path))continue;
+                    list.Add(new Candidate{Pid=pid,Birth=p.StartTime.ToFileTimeUtc(),Image=path});
+                }
+            }catch(Win32Exception){}catch(InvalidOperationException){}catch(ArgumentException){}
+        }
+        return list;
+    }
+    bool InScope(Process p,bool reviewedOnly) {
+        if(AuthorizedImage==null && !reviewedOnly) return true;
+        var image=p.MainModule.FileName;
+        if(!reviewedOnly && String.Equals(image,AuthorizedImage,StringComparison.OrdinalIgnoreCase)) return true;
+        Candidate item;
+        return Reviewed && approved.TryGetValue(p.Id,out item) && item.Birth==p.StartTime.ToFileTimeUtc() &&
+               String.Equals(image,item.Image,StringComparison.OrdinalIgnoreCase);
     }
     sealed class Row { public string Name; public int Parent; public long Birth; }
-    Dictionary<int,Row> Rows()
+    Dictionary<int,Row> Rows(bool reviewedOnly=false)
     {
         var rows = new Dictionary<int,Row>();
         foreach (int pid in Members())
@@ -111,12 +186,12 @@ internal sealed class LaunchTree : IDisposable
             try {
                 using (var p = Process.GetProcessById(pid))
                 {
-                    if(!InScope(p)) continue; var data = new IntPtr[6];
+                    if(!InScope(p,reviewedOnly)) continue; var data = new IntPtr[6];
                     var row = new Row { Name=p.ProcessName, Birth=p.StartTime.ToFileTimeUtc() };
                     if (NtQueryInformationProcess(p.Handle,0,data,48,IntPtr.Zero)==0) row.Parent=data[5].ToInt32();
                     rows.Add(pid,row);
                 }
-            } catch { if(AuthorizedImage==null) rows[pid]=new Row { Name="详情不可读" }; }
+            } catch { if(AuthorizedImage==null && !reviewedOnly) rows[pid]=new Row { Name="详情不可读" }; }
         }
         return rows;
     }
@@ -130,12 +205,20 @@ internal sealed class LaunchTree : IDisposable
             }
         } catch { return null; }
     }
-    internal object Snapshot(bool dependencies=false) {
-        var rows=Rows();
+    NetworkSample Sample(Dictionary<int,Row> rows,bool reviewedOnly=false) {
+        var sample=new NetworkSample(rows.Where(x=>x.Value.Birth>0).Select(x=>x.Key),Profile);
+        var after=Rows(reviewedOnly);
+        foreach(var pid in rows.Keys.ToArray())
+            if(!after.ContainsKey(pid) || after[pid].Birth!=rows[pid].Birth || rows[pid].Birth==0) rows.Remove(pid);
+        return sample;
+    }
+    internal object Snapshot(bool dependencies=false,bool reviewedOnly=false) {
+        var rows=Rows(reviewedOnly);
+        var sample=dependencies?Sample(rows,reviewedOnly):null;
         var live=Members();
-        return new {treeId=Id,rootPid=Root,coverage="scoped_job_only",rootLive=live.Contains(Root),health=Health,protocol=Profile.Type,port=Profile.Port,
+        return new {trialPlan=Observe(rows,sample,live),treeId=Id,rootPid=reviewedOnly && !rows.ContainsKey(Root)?(int?)null:Root,coverage=reviewedOnly?"reviewed_members":"scoped_job_only",rootLive=rows.ContainsKey(Root) && live.Contains(Root),reviewActive=Reviewed,health=Health,protocol=Profile.Type,port=Profile.Port,
             nodes=rows.Where(x=>live.Contains(x.Key)).Select(x=>new {
-                pid=x.Key,name=x.Value.Name,role=x.Key==Root?"root":"job_member",action=x.Key==Root?"launch_as_unit":"inherit_only",networkLibraries=dependencies && rows.Count<=64?Libraries(x.Key,x.Value.Birth):null,
+                finding=sample==null?null:sample.Finding(x.Key),network=sample==null?null:sample.For(x.Key,Profile),pid=x.Key,name=x.Value.Name,role=x.Key==Root?"root":"job_member",action=x.Key==Root?"launch_as_unit":"inherit_only",networkLibraries=dependencies && rows.Count<=64?Libraries(x.Key,x.Value.Birth):null,
                 parentPid=live.Contains(x.Value.Parent) && rows.ContainsKey(x.Value.Parent) &&
                     rows[x.Value.Parent].Birth>0 && rows[x.Value.Parent].Birth<=x.Value.Birth?(int?)x.Value.Parent:null
             }).ToArray()};
@@ -146,14 +229,32 @@ internal sealed class LaunchTree : IDisposable
         output.AppendLine(Profile.Type+"  "+Profile.Host+":"+Profile.Port+"    "+Health);
         output.AppendLine("启动时请求直连  "+Bypass(Lan,false));
         output.AppendLine(Profile.Type=="DIRECT"?"已请求直连，未验证实际路径。":"根进程已传入代理。后代默认继承环境，可自行覆盖。");
-        output.AppendLine("仅查看本次 Job 成员，不读取全机连接。"); var live=Members(); if (live.Count==0) output.AppendLine("进程树已退出。已有实例或系统服务接手的任务无法追踪。");
+        var sample=Sample(rows); output.AppendLine("仅显示本次进程组的瞬时计数。UDP 绑定不代表收发，连接代理端口不证明转发。"); var live=Members(); if (live.Count==0) output.AppendLine("进程树已退出。已有实例或系统服务接手的任务无法追踪。");
+        var connected=rows.Where(x=>live.Contains(x.Key) && sample.Finding(x.Key)=="proxy_endpoint_seen")
+            .Select(x=>x.Value.Name).Distinct().Take(8).ToArray();
+        output.Insert(0,(connected.Length>0?"连到指定代理端点："+String.Join("、",connected):"当前快照未观察到与指定代理端点匹配的连接。")+
+            Environment.NewLine+"仅供排查。是否登录成功、是否需要改线路仍待验证。"+Environment.NewLine+Environment.NewLine);
+        var decision=Observe(rows,sample,live);
+        if(decision!=null) {
+            string advice=decision.state=="candidate"?
+                "优先核对 "+rows[decision.pid.Value].Name+"（连续三次连到代理端点）。暂未改变线路。":
+                decision.state=="sampling"?"正在观察 "+decision.samples+"/3，至少间隔 0.4 秒。":
+                decision.reason=="ambiguous"?"多个进程连到代理端点，不能确定是哪一个。请单独重试出错操作。":
+                decision.reason=="no_endpoint"?"尚未看到连接代理端点的进程，请重试出错操作。":
+                "进程范围、线路或连接数据不完整，请重新核对关联程序。";
+            if(decision.reviewedSameImage.HasValue) {
+                advice+=Environment.NewLine+"本次核对中有 "+decision.reviewedSameImage.Value+
+                    " 个进程使用该程序文件。按路径分流可能同时影响其他窗口或账号。";
+            }
+            output.Insert(0,advice+Environment.NewLine);
+        }
         var visited=new HashSet<int>();
         Action<int,int> show=null;
         show=(pid,depth)=>{
             if (depth>100 || !live.Contains(pid) || !visited.Add(pid)) return;
             var row=rows[pid];
             output.Append(new string(' ',Math.Min(depth,20)*3)+(depth==0?"":"└ ")+row.Name+"  #"+pid+(pid==Root?"（根）":""));
-            output.AppendLine();
+            output.AppendLine(sample.Summary(pid,Profile));
             foreach(var child in rows.Where(x=>x.Value.Parent==pid && x.Value.Birth>=row.Birth)) show(child.Key,depth+1);
         };
         foreach(var pid in rows.Keys.OrderBy(x=>rows[x].Birth)) show(pid,0);
@@ -247,7 +348,15 @@ internal sealed partial class BasketForm
                 catch(Exception e) { view.Text="快照不可用 "+e.Message; }
             };
             refresh.Click+=delegate { update(); };
-            update(); dialog.ShowDialog(this);
+            using(var timer=new System.Windows.Forms.Timer{Interval=700}) {
+                int remaining=2;
+                timer.Tick+=delegate {update();if(--remaining<=0)timer.Stop();};
+                refresh.Click+=delegate {remaining=2;timer.Stop();timer.Start();};
+                LaunchTree current;
+                update();
+                if(trees.TryGetValue(app.Id,out current) && current.Reviewed)timer.Start();
+                dialog.ShowDialog(this);
+            }
         }
     }
 }

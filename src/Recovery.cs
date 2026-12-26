@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -126,7 +126,7 @@ internal sealed partial class BasketForm {
         }
         feedback.Text="列表读取失败 "+loadError+"，右键重试（已禁止保存）";
         feedback.ForeColor=System.Drawing.Color.Firebrick;
-        Text="应用加速箩筐 v0.1.18 · 配置读取失败 "+loadError+" · 右键列表重试";
+        Text="应用加速箩筐 v0.1.25 · 配置读取失败 "+loadError+" · 右键列表重试";
     }
     void RetryState() {
         if(!stateBlocked && (apps.Count!=0 || diskRevision!="")) {feedback.Text="已有配置，请使用合并导入"; return;}
@@ -135,7 +135,7 @@ internal sealed partial class BasketForm {
         if(stateBlocked) return;
         foreach(var pair in savedControls) pair.Key.Enabled=pair.Value;
         savedControls.Clear();
-        Text="应用加速箩筐 v0.1.18 管理会话预览版";
+        Text="应用加速箩筐 v0.1.25 增强版 · 预览";
         RefreshEverything();
         feedback.ForeColor=System.Drawing.Color.DarkGreen;
         feedback.Text="读取成功，共 "+apps.Count+" 项";

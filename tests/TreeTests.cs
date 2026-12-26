@@ -86,7 +86,7 @@ internal static class TreeTests {
                 var ids=tree.Members();
                 Check(ids.Count(pid=>Process.GetProcessById(pid).ProcessName=="TreeFixture")==3 && !ids.Contains(independent.Id),"job isolation");
                 var snapshot=tree.Describe(); Console.WriteLine(snapshot);
-                Check(snapshot.Contains("仅查看本次 Job") && tree.Members().Count>=3,"job-only diagnostics");
+                Check(snapshot.Contains("仅显示本次进程组") && snapshot.Contains("其中代理端点 1") && tree.Members().Count>=3,"job-only diagnostics");
                 Field<Dictionary<string,long>>(form,"births")[app.Id]=0;
                 Check(!(bool)typeof(BasketForm).GetMethod("IsTrackedLaunchRunning",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(form,new object[]{app}),"PID reuse rejected");
                 File.WriteAllText(Path.Combine(directory,"unrelated-done"),""); independent.WaitForExit(2000);proxy.Stop(); Thread.Sleep(500);tree.NextCheck=DateTime.MinValue;call("CheckTrees",null);

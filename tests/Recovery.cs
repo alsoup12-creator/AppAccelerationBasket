@@ -62,6 +62,42 @@ internal sealed partial class BasketForm {
     [STAThread] static int Main(string[] args){
         try {return Run(args);} catch(Exception e){Console.Error.WriteLine(e);return 1;}
     }
+    static void ProbeProtocol(bool socks,bool valid) {
+        var listener=new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback,0);
+        listener.Start();
+        string target=ProbeHosts[socks?2:1];
+        string actual=null;
+        var work=System.Threading.Tasks.Task.Run(delegate {
+            using(var client=listener.AcceptTcpClient())using(var s=client.GetStream()){
+                s.ReadTimeout=3000;
+                if(socks) {
+                    ReadExact(s,3);
+                    s.Write(new byte[]{5,0},0,2);
+                    int length=ReadExact(s,5)[4];
+                    actual=Encoding.ASCII.GetString(ReadExact(s,length))+":"+System.Net.IPAddress.NetworkToHostOrder(BitConverter.ToInt16(ReadExact(s,2),0));
+                    byte[] reply={5,0,0,1,127,0,0,1,0,80};
+                    s.Write(reply,0,valid?10:4);
+                } else {
+                    using(var reader=new StreamReader(s)) {
+                        actual=reader.ReadLine().Split(' ')[1];
+                        while(!String.IsNullOrEmpty(reader.ReadLine())){}
+                        var reply=Encoding.ASCII.GetBytes(valid?"HTTP/1.1 200 OK\r\n\r\n":"HTTP/1.1 2000 Invalid\r\n\r\n");
+                        s.Write(reply,0,6);System.Threading.Thread.Sleep(15);
+                        s.Write(reply,6,reply.Length-6);
+                    }
+                }
+            }
+        });
+        try {
+            bool success=true;
+            using(var c=new System.Net.Sockets.TcpClient("127.0.0.1",((System.Net.IPEndPoint)listener.LocalEndpoint).Port)){
+                c.ReceiveTimeout=3000;
+                try{if(socks) TestSocks5(c.GetStream(),target);else TestHttpConnect(c.GetStream(),target);}
+                catch(IOException){success=false;}
+            }
+            Check(work.Wait(4000) && actual==target+":443" && success==valid,(socks?"SOCKS5":"HTTP")+" alternate host, valid="+valid);
+        }finally{listener.Stop();}
+    }
     static int Run(string[] args) {
         if(args.Length>0 && args[0]=="serve") {
             using(var f=OpenSample(Path.Combine(root,"persistent"))) {
@@ -78,6 +114,33 @@ internal sealed partial class BasketForm {
         }
         if(args.Length>0) return Round(args[0]);
         Application.EnableVisualStyles();
+        foreach(int code in new[]{200,301,403,503}){
+            using(var ms=new MemoryStream(Encoding.ASCII.GetBytes("HTTP/1.1 "+code+" Result\r\n")))
+                Check(ReadStatus(ms)==code,"HTTPS status "+code);
+        }
+        bool malformed=false;
+        try{ReadStatus(new MemoryStream(Encoding.ASCII.GetBytes("HTTP/1.1 2000 bad\r\n")));}catch(IOException){malformed=true;}
+        Check(malformed,"malformed HTTP response blocked");
+        bool refusedHost=false;
+        try{CheckHttps(new ProxyProfile{Type="HTTP",Host="127.0.0.1",Port=12345},"unlisted.invalid");}catch(ArgumentException){refusedHost=true;}
+        Check(refusedHost,"no arbitrary test target");
+        using(var checkForm=OpenSample(Directory.CreateDirectory(Path.Combine(root,"check")).FullName)){
+            var checkProfile=new ProxyProfile{Type="HTTP",Host="127.0.0.1",Port=12345};
+            checkForm.httpsLine=LineKey(checkProfile);
+            checkForm.httpsResult=new HttpsCheck{target=checkForm.probeHost,status=200,stage="response"};
+            Check(checkForm.LatestHttps(checkProfile)!=null && !checkForm.Ready(checkProfile),"HTTPS check cannot grant launch");
+            checkProfile.Port++;
+            Check(checkForm.LatestHttps(checkProfile)==null,"changed port hides old HTTPS result");
+        }
+        var trial=new LaunchTree.TrialWindow();
+        var single=new[]{17};
+        Check(trial.Check(0,new int[0],true).reason=="no_endpoint","idle group produces no plan");
+        Check(trial.Check(1,single,true).samples==1 && trial.Check(2,single,true).samples==1,"duplicate reads do not count");
+        Check(trial.Check(501,single,true).pid==null && trial.Check(1001,single,true).pid==17,"three spaced observations");
+        Check(trial.Check(1402,new[]{17,18},true).reason=="ambiguous" && trial.Check(1900,single,true).samples==1,"competing endpoint clears candidate");
+        Check(trial.Check(2400,new[]{19},true).samples==1 && trial.Check(9000,new[]{19},true).samples==1,"identity change and long gap reset");
+        Check(trial.Check(9450,single,false).reason=="incomplete","incomplete data blocks recommendation");
+        foreach(bool socks in new[]{true,false}) foreach(bool valid in new[]{true,false}) ProbeProtocol(socks,valid);
         var local=Directory.CreateDirectory(Path.Combine(root,"upgrade")).FullName;
         Check(UserDirectory(local)==Path.Combine(local,"AppAccelerationBasket"),"fresh stable location");
         var old=Directory.CreateDirectory(Path.Combine(local,"AppAccelerationBasket.AI016")).FullName;
@@ -91,7 +154,20 @@ internal sealed partial class BasketForm {
         using(var upgraded=OpenSample(UserDirectory(local))) {
             Check(upgraded.apps.Select(x=>x.Id).SequenceEqual(records.Select(x=>x.Id)),"nine IDs preserved despite newer preview");
             Check(File.ReadAllText(Path.Combine(upgraded.browserProfilesDirectory,upgraded.apps[0].Id,"sample"))=="retained","same profile path");
+            var browser=upgraded.apps[0];
+            var direct=Directory.CreateDirectory(upgraded.BrowserFolder(browser,true)).FullName;
+            File.WriteAllText(Path.Combine(direct,"sample"),"direct");
+            Check(direct!=profile,"separate by default");
+            upgraded.SetSharing(browser,true);
+            Check(upgraded.BrowserFolder(browser,true)==profile,"same dedicated profile after opt in");
             upgraded.SaveState();
+        }
+        using(var restored=OpenSample(UserDirectory(local))) {
+            var browser=restored.apps[0];
+            Check(restored.BrowserFolder(browser,true)==profile,"sharing persists on reopen");
+            restored.SetSharing(browser,false);
+            Check(File.ReadAllText(Path.Combine(restored.BrowserFolder(browser,true),"sample"))=="direct" &&
+                File.ReadAllText(Path.Combine(restored.BrowserFolder(browser,false),"sample"))=="retained","revert keeps both profiles");
         }
         using(var again=OpenSample(UserDirectory(local))) Check(again.apps.Count==9 && again.apps[0].Id==records[0].Id,"save and reopen");
         File.Move(original,original+".offline");
@@ -132,3 +208,4 @@ internal sealed partial class BasketForm {
         return 0;
     }
 }
+

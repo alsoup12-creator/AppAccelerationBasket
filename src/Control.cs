@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
@@ -76,11 +76,12 @@ internal sealed partial class BasketForm {
         if(stateBlocked && a[0]!="status" && a[0]!="capabilities") return Wire.Result("load_failed"); var p=GetProxy(false);
         Prune();
         switch(a[0]) {
+            case "engine-status": case "engine-select": return LaneCommand(a);
             case "session": case "batch-preview": case "batch-apply": return TaskControl(a);
-            case "status": return Wire.Result("ok",new {version="0.1.18",pid=Process.GetCurrentProcess().Id,apps=stateBlocked?(int?)null:apps.Count,loadShape,loadError,retryRequired=stateBlocked,launchInProgress,networkSwitchInProgress,sessionActive=proxySession.Active,networkWrite=false});
+            case "status": return Wire.Result("ok",new {version="0.1.25",pid=Process.GetCurrentProcess().Id,apps=stateBlocked?(int?)null:apps.Count,loadShape,loadError,retryRequired=stateBlocked,launchInProgress,networkSwitchInProgress,sessionActive=proxySession.Active,networkWrite=false});
             case "diagnose":
                 bool current=checkedLine==LineKey(p);
-                return Wire.Result("ok",new {protocol=p.Type,port=p.Port,local=IsLoopback(p.Host),lastHandshake=current?(handshake?"passed":"failed"):"unknown",utc=current?checkedAt:null,activeProbe=false,readyForApproval=Ready(p)});
+                return Wire.Result("ok",new {protocol=p.Type,port=p.Port,local=IsLoopback(p.Host),target=probeHost,targetPort=443,httpsCheck=LatestHttps(p),proxyPortState=current?portStatus:"unknown",actualRoute="unknown",lastHandshake=current?(handshake?"passed":"failed"):"unknown",utc=current?checkedAt:null,activeProbe=false,readyForApproval=Ready(p)});
             case "apps":
                 return Wire.Result("ok",apps.Select(Entry).ToArray());
             case "plan": return Plan(a[1],a[2]);
@@ -90,9 +91,10 @@ internal sealed partial class BasketForm {
                 if(!apps.Any(x=>x.Id==a[1])) return Wire.Result("unknown_app");
                 if(!trees.TryGetValue(a[1],out t)) return Wire.Result("not_tracked");
                                 string authorized;
-                if(!routeJobs.TryGetValue(a[1],out authorized) || authorized!=t.Id) return Wire.Result("not_authorized");
-                if(a[0]=="tree") return Wire.Result("ok",t.Snapshot());
-                return Wire.Result("ok",new {observed=t.Snapshot(true),sampleUtc=DateTime.UtcNow.ToString("o"),
+                bool reviewedOnly=!routeJobs.TryGetValue(a[1],out authorized) || authorized!=t.Id;
+                if(reviewedOnly && !t.Reviewed)return Wire.Result("not_authorized");
+                if(a[0]=="tree") return Wire.Result("ok",t.Snapshot(false,reviewedOnly));
+                return Wire.Result("ok",new {observed=t.Snapshot(!revoked.Contains(t.Id),reviewedOnly),sampleUtc=DateTime.UtcNow.ToString("o"),
                     requested=t.Profile.Type=="DIRECT"?"direct":"proxy",revoked=revoked.Contains(t.Id),
                     inferred=new[]{"descendants_may_inherit","loaded_network_library_may_be_unused"},
                     unknown=new[]{"per_process_environment","actual_route","destinations","udp","external_helpers"}});
@@ -116,7 +118,7 @@ internal sealed partial class BasketForm {
         string op=mode=="proxy"?"launch":"direct";
         bool approved=permits.Any(x=>x.op==op && x.app==a);
         bool ready=mode=="direct" || Ready(GetProxy(false));
-        LaunchTree previous; string job; object observed=null; if(routeJobs.TryGetValue(id,out job) && trees.TryGetValue(id,out previous) && previous.Id==job) observed=previous.Snapshot(true); return Wire.Result("ok",new {id,mode,observed,decision="launch_root_only",independentLauncher="unknown",externalServices="excluded",actualTraffic="unknown",applyCommand=op,requiresRestart=running,approved,
+        LaunchTree previous; string job; object observed=null; if(routeJobs.TryGetValue(id,out job) && trees.TryGetValue(id,out previous) && previous.Id==job) observed=previous.Snapshot(!revoked.Contains(previous.Id)); return Wire.Result("ok",new {id,mode,observed,sharedBrowserProfile=SharesProfile(a),decision="launch_root_only",independentLauncher="unknown",externalServices="excluded",actualTraffic="unknown",applyCommand=op,requiresRestart=running,approved,
             state=running?"restart_required":!ready?"manual_test_required":!approved?"approval_required":"ready",
             proxy=mode=="proxy"?ProxyInfo(GetProxy(false)):null,exceptions=mode=="proxy"?a.Lan:null,
             mechanism=a.Adapter=="Browser"?"environment_and_browser_flags":"environment_only",
@@ -128,7 +130,7 @@ internal sealed partial class BasketForm {
         try {
             string args="";
             if(a.Adapter=="Browser") {
-                string dir=Path.Combine(browserProfilesDirectory,a.Id+"-direct");
+                string dir=BrowserFolder(a,true);
                 Directory.CreateDirectory(dir);
                 args="--user-data-dir="+Quote(dir)+" --no-proxy-server";
             }

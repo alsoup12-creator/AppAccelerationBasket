@@ -20,11 +20,13 @@ internal sealed partial class BasketForm {
                     var next=Path.Combine(root,image=="GameMain.exe"?"GameHelper.exe":"GameMain.exe");
                     System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(next){UseShellExecute=false});
                 } else {
+                    using(var udp=new UdpClient(new IPEndPoint(IPAddress.Loopback,0)))
                     using(var client=new TcpClient("127.0.0.1",UInt16.Parse(target))) {
                         var io=client.GetStream();
                         var request=Encoding.ASCII.GetBytes("GET http://game.invalid/asset HTTP/1.1\r\nHost: game.invalid\r\n\r\n");
                         io.Write(request,0,request.Length);
                         if(io.ReadByte()==42) File.WriteAllText(Path.Combine(root,"helper-ok"),"inherited");
+                        for(int n=0;n<300 && !File.Exists(stop);n++) Thread.Sleep(100);
                     }
                 }
             }
@@ -62,6 +64,7 @@ internal sealed partial class BasketForm {
                     var io=c.GetStream(); io.ReadTimeout=3000;
                     using(var reader=new StreamReader(io)) {
                         if(reader.ReadLine()=="GET http://game.invalid/asset HTTP/1.1") io.WriteByte(42);
+                        for(int n=0;n<300 && !File.Exists(stop);n++) Thread.Sleep(100);
                     }
                 }} catch {} finally {server.Stop();}
             });
@@ -110,6 +113,29 @@ internal sealed partial class BasketForm {
             var timer=new System.Windows.Forms.Timer{Interval=50};
             DateTime end=DateTime.UtcNow.AddSeconds(95);
             timer.Tick+=delegate {
+                if(File.Exists(Path.Combine(root,"manual-review"))) {
+                    File.Delete(Path.Combine(root,"manual-review"));
+                    var tree=form.trees[app.Id];
+                    var image=tree.AuthorizedImage;
+                    var original=form.routeJobs[app.Id];
+                    form.routeJobs.Remove(app.Id);
+                    tree.AuthorizedImage=null;
+                    var allowed=form.ExecuteControl(new[]{"evidence",app.Id});
+                    tree.ClearReview();
+                    var denied=form.ExecuteControl(new[]{"evidence",app.Id});
+                    tree.AuthorizedImage=image;
+                    form.routeJobs[app.Id]=original;
+                    File.WriteAllText(Path.Combine(root,"manual-done"),(allowed.Contains("reviewed_members") &&
+                        allowed.Contains("GameHelper") && !allowed.Contains("conhost") && denied.Contains("not_authorized") &&
+                        form.ReviewGroup(app,text=>true)).ToString());
+                }
+                if(File.Exists(Path.Combine(root,"review-job"))) {
+                    File.Delete(Path.Combine(root,"review-job"));
+                    bool ok=!form.Reviewable(Path.Combine(root,"GameAntiCheat.exe")) &&
+                        !form.ReviewGroup(app,text=>false) && !form.trees[app.Id].Reviewed &&
+                        form.ReviewGroup(app,text=>text.Contains("GameMain.exe") && text.Contains("GameHelper.exe") && text.Contains("GameLauncher.exe"));
+                    File.WriteAllText(Path.Combine(root,"review-done"),ok.ToString());
+                }
                 if(File.Exists(Path.Combine(root,"simulate-review"))) {
                     File.Delete(Path.Combine(root,"simulate-review"));
                     form.CommitReviewedProfile(form.GetProxy(false),form.proposal);

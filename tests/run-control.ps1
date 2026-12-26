@@ -11,7 +11,7 @@ $manifest = Join-Path $projectRoot 'src\AppAccelerationBasket.manifest'
     /reference:System.Windows.Forms.dll /reference:System.Web.Extensions.dll /reference:Microsoft.CSharp.dll `
     "/reference:$wpf\UIAutomationClient.dll" "/reference:$wpf\UIAutomationTypes.dll" "/reference:$wpf\WindowsBase.dll" `
     (Join-Path $PSScriptRoot 'Fixture.cs') (Join-Path $projectRoot 'src\AppAccelerationBasket.cs') `
-    (Join-Path $projectRoot "src\Wire.cs") (Join-Path $projectRoot "src\Recovery.cs") (Join-Path $projectRoot "src\TaskSession.cs") (Join-Path $projectRoot "src\Management.cs") (Join-Path $projectRoot "src\Control.cs") (Join-Path $projectRoot "src\LaunchTree.cs") (Join-Path $projectRoot "src\PackagedProxy.cs") (Join-Path $projectRoot 'src\SystemProxySession.cs')
+    (Join-Path $projectRoot "src\Wire.cs") (Join-Path $projectRoot "src\Recovery.cs") (Join-Path $projectRoot "src\TaskSession.cs") (Join-Path $projectRoot "src\Management.cs") (Join-Path $projectRoot "src\Control.cs") (Join-Path $projectRoot "src\Diagnostics.cs") (Join-Path $projectRoot "src\Scenes.cs") (Join-Path $projectRoot "src\LiveEngine.cs") (Join-Path $projectRoot "src\LaunchTree.cs") (Join-Path $projectRoot "src\PackagedProxy.cs") (Join-Path $projectRoot 'src\SystemProxySession.cs')
 if ($LASTEXITCODE -ne 0) { throw 'UI test compilation failed.' }
 
 $cli = Join-Path $outputDirectory 'basketctl.exe'
@@ -60,6 +60,23 @@ try {
     $results=foreach($n in 1..4){Get-Content "$outputDirectory\$n.json" -Raw | ConvertFrom-Json}
     Assert-Basket (($results|Where-Object ok).Count -eq 4 -and ($results.data.pid|Sort-Object -Unique|Measure-Object).Count -eq 1) 'concurrent requests return same receipt'
     Wait-Marker helper-ok
+    Assert-Basket (!((Read-Basket evidence $id).data.observed.nodes.name -contains 'GameHelper')) 'no cross-image visibility before review'
+    Set-Content "$outputDirectory/review-job" 'review'
+    Wait-Marker review-done
+    Assert-Basket ((Get-Content "$outputDirectory/review-done") -eq 'True' -and (Read-Basket config $id).data.reviewActive) 'ordinary job review, cancellation and protected exclusion'
+    $sample=(Read-Basket evidence $id).data.observed.nodes|Where-Object name -eq 'GameHelper'
+    Assert-Basket ($sample.finding -eq "proxy_endpoint_seen") "identify the network helper"
+    Assert-Basket ($sample.network.tcpEstablished -ge 1 -and $sample.network.tcpToProxy -eq 1) 'helper established proxy endpoint observed'
+    Assert-Basket ($sample.network.udpBound -ge 1 -and $sample.network.udpTraffic -eq 'unknown' -and $sample.network.actualRoute -eq 'unknown') 'UDP binding without claiming packets or route'
+    Assert-Basket ($diag.data.target -eq 'api.openai.com' -and $diag.data.proxyPortState -eq 'connected' -and !$diag.data.activeProbe) 'handshake target distinct from proxy port'
+    Copy-Item "$projectRoot/dist/Measure-BasketTask.ps1" $outputDirectory
+    $measured=& "$outputDirectory/Measure-BasketTask.ps1" -Name '夹具' -Samples 3
+    Assert-Basket ($measured.nodes[0].name -eq 'GameHelper' -and $measured.nodes[0].proxySamples -eq 3 -and !$measured.routeVerified -and !$measured.changesApplied) 'three samples by application name highlight helper only'
+    Assert-Basket ($measured.trialPlan.state -eq 'candidate' -and $measured.trialPlan.pid -eq $measured.nodes[0].pid -and !$measured.trialPlan.changesApplied) 'preview identifies one stable endpoint candidate'
+    Assert-Basket ($measured.trialPlan.reviewedSameImage -eq 1 -and $measured.trialPlan.ruleScope -eq 'image_path_not_window') 'single helper path scope reported without promising PID isolation'
+    Set-Content "$outputDirectory/manual-review" 'review'
+    Wait-Marker manual-done
+    Assert-Basket ((Get-Content "$outputDirectory/manual-done") -eq 'True') 'manual job read-only limits and withdrawal'
     $game=(Read-Basket plan $id proxy).data
     $main=$game.observed.nodes|Where-Object name -eq 'GameMain'
     $helper=$game.observed.nodes|Where-Object name -eq 'GameHelper'
@@ -83,6 +100,9 @@ try {
     $cancel=Read-Basket revoke $did $direct.permissions.revoke
     Assert-Basket ($cancel.ok -and !$cancel.data.liveChanged -and (Read-Basket evidence $did).data.revoked -and (Read-Basket tree $did).data.nodes.Count -ge 2) 'revoke preserves live job'
     Assert-Basket ((Read-Basket revoke $id $app.permissions.revoke).ok -and !(Read-Basket config $id).data.permissions.direct) 'revoke cancels unused grants'
+    Assert-Basket (!@((Read-Basket evidence $did).data.observed.nodes|Where-Object network).Count) 'revocation disables network samples'
+    $after=(Read-Basket plan $id proxy).data.observed
+    Assert-Basket (!$after.reviewActive -and !($after.nodes.name -contains 'GameHelper') -and !@($after.nodes|Where-Object network).Count) 'withdrawal removes helpers and plan samples'
     $messages=@(
         '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}'
         '{"jsonrpc":"2.0","method":"notifications/initialized"}'
@@ -96,11 +116,11 @@ try {
     $messages+=('{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"plan","arguments":{"id":"'+$did+'","mode":"proxy"}}}')
     $messages+=('{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"evidence","arguments":{"id":"'+$did+'"}}}')
     $rpc=@($messages| & $cli mcp | ForEach-Object {ConvertFrom-Json -InputObject $_})
-    Assert-Basket ($rpc.Count -eq 9 -and $rpc[7].result.structuredContent.data.requiresRestart -and $rpc[8].result.structuredContent.data.revoked -and $rpc[1].result.tools.Count -eq 24 -and $rpc[2].result.structuredContent.data.treeId -eq $tree.data.treeId) 'MCP handshake, tools, shared tree'
+    Assert-Basket ($rpc.Count -eq 9 -and $rpc[7].result.structuredContent.data.requiresRestart -and $rpc[8].result.structuredContent.data.revoked -and $rpc[1].result.tools.Count -eq 26 -and $rpc[2].result.structuredContent.data.treeId -eq $tree.data.treeId) 'MCP handshake, tools, shared tree'
     Assert-Basket ($rpc[3].error.code -eq -32602 -and $rpc[4].error.code -eq -32600 -and $rpc[5].error.code -eq -32700 -and $rpc[6].id -eq 5) 'MCP malformed and oversized frames recover'
     Assert-Basket ((Select-String -Path "$state\ai-audit.log" -Pattern ' started ').Count -eq 2) 'two audited starts'
     $cap=(Read-Basket capabilities).data
-    Assert-Basket ($cap.operations.Count -eq 24 -and $cap.applyDraft -eq 'gui_only') 'discover 24 operations'
+    Assert-Basket ($cap.operations.Count -eq 26 -and $cap.applyDraft -eq 'gui_only') 'discover 26 operations'
     $pending=(Read-Basket pending).data
     $c=$pending.registrations[0]
     $cid=$c.id

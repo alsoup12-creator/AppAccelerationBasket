@@ -151,8 +151,23 @@ internal static class PackagedProxy {
    Log(r.Id,"network.summary","proxyObserved="+everProxy+" otherRemoteObserved="+everExternal+"; allTrafficCoverage=unverified");
   }catch(Exception e){Log(r.Id,"monitor.error",e.GetType().Name+" hresult="+e.HResult.ToString("X8"));}
  }
+ internal static bool OwnsListener(int pid,int port) {
+    int size=0;
+    GetExtendedTcpTable(IntPtr.Zero,ref size,false,2,3,0);
+    if(size<4)return false;
+    var b=Marshal.AllocHGlobal(size);
+    try {
+        if(GetExtendedTcpTable(b,ref size,false,2,3,0)!=0)return false;
+        for(int i=0;i<Marshal.ReadInt32(b);i++){
+            var row=IntPtr.Add(b,4+24*i);
+            if(Marshal.ReadInt32(row,20)==pid && Marshal.ReadInt32(row,4)==0x0100007f &&
+                Marshal.ReadByte(row,8)*256+Marshal.ReadByte(row,9)==port)return true;
+        }
+        return false;
+    } finally {Marshal.FreeHGlobal(b);}
+ }
  internal sealed class Connection {public int Pid,Port;public string Address;}
- internal static List<Connection> Connections(){var result=new List<Connection>();foreach(int family in new[]{2,23}){int size=0;uint rc=GetExtendedTcpTable(IntPtr.Zero,ref size,false,family,5,0);if(rc!=122&&rc!=0)throw new Win32Exception((int)rc);IntPtr b=Marshal.AllocHGlobal(size);try{rc=GetExtendedTcpTable(b,ref size,false,family,5,0);if(rc!=0)throw new Win32Exception((int)rc);int count=Marshal.ReadInt32(b);int stride=family==2?24:56;for(int i=0;i<count;i++){IntPtr row=IntPtr.Add(b,4+i*stride);int state=Marshal.ReadInt32(row,family==2?0:48);if(state!=5)continue;byte[] address=new byte[family==2?4:16];Marshal.Copy(IntPtr.Add(row,family==2?12:24),address,0,address.Length);int off=family==2?16:44;int port=Marshal.ReadByte(row,off)*256+Marshal.ReadByte(row,off+1);int pid=Marshal.ReadInt32(row,family==2?20:52);result.Add(new Connection{Pid=pid,Port=port,Address=new IPAddress(address).ToString()});}}finally{Marshal.FreeHGlobal(b);}}return result;}
+ internal static List<Connection> Connections(HashSet<int> allowed=null){var result=new List<Connection>();foreach(int family in new[]{2,23}){int size=0;uint rc=GetExtendedTcpTable(IntPtr.Zero,ref size,false,family,5,0);if(rc!=122&&rc!=0)throw new Win32Exception((int)rc);IntPtr b=Marshal.AllocHGlobal(size);try{rc=GetExtendedTcpTable(b,ref size,false,family,5,0);if(rc!=0)throw new Win32Exception((int)rc);int count=Marshal.ReadInt32(b);int stride=family==2?24:56;for(int i=0;i<count;i++){IntPtr row=IntPtr.Add(b,4+i*stride);int state=Marshal.ReadInt32(row,family==2?0:48);if(state!=5)continue;int owner=Marshal.ReadInt32(row,family==2?20:52);if(allowed!=null && !allowed.Contains(owner))continue;byte[] address=new byte[family==2?4:16];Marshal.Copy(IntPtr.Add(row,family==2?12:24),address,0,address.Length);int off=family==2?16:44;int port=Marshal.ReadByte(row,off)*256+Marshal.ReadByte(row,off+1);int pid=Marshal.ReadInt32(row,family==2?20:52);result.Add(new Connection{Pid=pid,Port=port,Address=new IPAddress(address).ToString()});}}finally{Marshal.FreeHGlobal(b);}}return result;}
  [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)] struct STARTUPINFO {public int cb;public string reserved,desktop,title;public int x,y,xsize,ysize,xc,yc,fill,flags;public short show,cbreserved;public IntPtr reserved2,input,output,error;}
  [StructLayout(LayoutKind.Sequential)] struct PROCESS_INFORMATION {public IntPtr process,thread;public int pid,tid;}
  [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]static extern bool CreateProcessW(string file,StringBuilder cmd,IntPtr pa,IntPtr ta,bool inherit,uint flags,IntPtr env,string cwd,ref STARTUPINFO si,out PROCESS_INFORMATION pi);

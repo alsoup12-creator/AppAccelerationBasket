@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Linq;
 using System.Diagnostics;
@@ -57,7 +57,7 @@ internal sealed partial class BasketForm {
     }
     string IdentityOf(BasketApp a,string op) {
         if(op=="draft") return LineKey(GetProxy(false));
-        if(op=="launch" || op=="direct" || op=="normal") return Wire.Json.Serialize(new {a,proxy=GetProxy(false)});
+        if(op=="launch" || op=="direct" || op=="normal") return Wire.Json.Serialize(new {a,proxy=GetProxy(false),shared=SharesProfile(a)});
         return Wire.Json.Serialize(new {a.Id,a.Path,a.Adapter,a.Arguments,a.WorkingDirectory});
     }
     void Prune() {
@@ -78,17 +78,18 @@ internal sealed partial class BasketForm {
         permits.Add(p);
         return true;
     }
-    void RevokeAll() { EndTask("revoked");
-        permits.Clear(); foreach(var job in routeJobs.Values) revoked.Add(job); proposal=null;
+    void RevokeAll() { EndLaneGrant(); EndTask("revoked");
+        permits.Clear(); foreach(var tracked in trees.Values) tracked.ClearReview(); foreach(var job in routeJobs.Values) revoked.Add(job); proposal=null;
         Audit("revoke-all","local","-");
-        feedback.Text="已撤销全部 AI 授权并丢弃草稿";
+        if(!pendingRestore)feedback.Text="已撤销全部 AI 授权并丢弃草稿";
     }
     object Entry(BasketApp a) {
         bool launchable=Eligible(a);
         var selected=GetSelectedApp();
-        return new {id=a.Id,name=a.Name,adapter=a.Adapter,enabled=a.Enabled,tracked=HasTree(a),
+        LaunchTree activeTree;
+        return new {reviewActive=trees.TryGetValue(a.Id,out activeTree) && activeTree.Reviewed,id=a.Id,name=a.Name,adapter=a.Adapter,enabled=a.Enabled,tracked=HasTree(a),
             selected=selected==a,trackedRootRunning=IsTrackedLaunchRunning(a),lastMode=GetTrackedMode(a),lan=a.Lan??"",customArguments=!String.IsNullOrEmpty(a.Arguments),
-            manualOnly=a.ManualOnly,manageable=Managed(a),eligible=launchable,normalSupported=launchable,dedicatedReady=launchable&&Ready(GetProxy(false)),
+            sharedBrowserProfile=SharesProfile(a),manualOnly=a.ManualOnly,manageable=Managed(a),eligible=launchable,normalSupported=launchable,dedicatedReady=launchable&&Ready(GetProxy(false)),
             launchRestriction=launchable?null:(!a.Enabled?"disabled":"gui_only"),
             approval=permits.Where(x=>x.op=="launch" && x.app==a).Select(x=>x.key).FirstOrDefault(),permissions=permits.Where(x=>x.app==a).ToDictionary(x=>x.op,x=>x.key)};
     }
@@ -98,7 +99,7 @@ internal sealed partial class BasketForm {
     }
     string Management(string[] args) {
         string op=args[0];
-        if(op=="capabilities") return Wire.Result("ok",new {operations=Wire.Ops.Select(x=>new {name=x,fields=Wire.Fields(x),write=Wire.WriteOp(x)}).ToArray(),networkWrite=false,applyDraft="gui_only",launchPolicy="approved_standard_install_only",approvalSeconds=600,launchSeconds=60});
+        if(op=="capabilities") return Wire.Result("ok",new {operations=Wire.Ops.Select(x=>new {name=x,fields=Wire.Fields(x),write=Wire.WriteOp(x)}).ToArray(),networkWrite=false,browserEngineWrite="gui_granted_new_connections",applyDraft="gui_only",launchPolicy="approved_standard_install_only",approvalSeconds=600,launchSeconds=60});
         if(op=="proxy") return Wire.Result("ok",new {current=ProxyInfo(GetProxy(false)),draft=ProxyInfo(proposal),apply="gui_only"});
         if(op=="pending") return Wire.Result("ok",new {
             registrations=permits.Where(x=>x.op=="register").Select(x=>new {id=x.app.Id,name=x.app.Name,adapter=x.app.Adapter,approval=x.key}).ToArray(),
@@ -138,8 +139,9 @@ internal sealed partial class BasketForm {
                 result=new {operation=op,request=key,applied=false,draft=ProxyInfo(proposal)};
                 feedback.Text="AI 已提交线路草稿，右键可审阅";
                         } else if(op=="revoke") {
+                bool restored=app==laneApp && laneGrant!=null;
                 CancelRoutes(app);
-                result=new {operation=op,id,request=key,liveChanged=false,requiresRestart=HasTree(app)};
+                result=new {operation=op,id,request=key,liveChanged=restored?(bool?)null:false,restoreRequested=restored,requiresRestart=HasTree(app)};
             } else if(op=="launch" || op=="direct") {
                 launchInProgress=true;
                 if(op=="direct") StartDirect(app); else StartTracked(app,GetProxy(true)); trees[id].AuthorizedImage=app.Path; routeJobs[id]=trees[id].Id;
@@ -260,10 +262,37 @@ internal sealed partial class BasketForm {
         });
     }
     void CancelRoutes(BasketApp a) {
+        if(a==laneApp) EndLaneGrant();
         permits.RemoveAll(x=>x.app==a && (x.op=="launch" || x.op=="direct" || x.op=="revoke"));
+        LaunchTree active; if(trees.TryGetValue(a.Id,out active)) active.ClearReview();
         string job; if(routeJobs.TryGetValue(a.Id,out job)) revoked.Add(job);
     }
+    bool Reviewable(string path) {
+        var lower=Path.GetFileNameWithoutExtension(path).ToLowerInvariant();
+        if(new[]{"anti-cheat","anti_cheat","easyanticheat","battleye","guard","security","defender","service","remote","skydive","mihomo","clash","proxifier","anydesk","teamviewer","todesk","sunlogin","vanguard","vgc","openvpn","rustdesk"}.Any(lower.Contains))return false;
+        return Managed(new BasketApp{Path=path,Adapter="Generic"}) &&
+            !apps.Any(x=>String.Equals(x.Path,path,StringComparison.OrdinalIgnoreCase) && !Managed(x));
+    }
+    bool ReviewGroup(BasketApp app,Func<string,bool> confirm) {
+        LaunchTree tree;
+        if(app==null || !Managed(app) || !Reviewable(app.Path) || !app.Enabled ||
+           !trees.TryGetValue(app.Id,out tree) || revoked.Contains(tree.Id)) return false;
+        var entries=tree.Candidates(app.Path,Reviewable);
+        if(entries.Count==0 || entries.Count>64)return false;
+        var images=entries.Select(x=>x.Image).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x=>x).ToArray();
+        if(images.Length>12)return false;
+        string prompt="本次启动 · "+app.Name+" · "+entries.Count+" 个进程\n"+
+            "仅向本机 AI 分享以下现有进程的名称、PID、父子关系与网络快照，最长 10 分钟。不会启动程序或修改分流。\n\n"+
+            String.Join("\n",images)+"\n\n请核对每一项，如含安全、远控或不认识的程序，请选否。可右键结束分析。";
+        if(!confirm(prompt) || !apps.Contains(app) || !app.Enabled || !Managed(app) ||
+           !trees.ContainsKey(app.Id) || trees[app.Id]!=tree || revoked.Contains(tree.Id) ||
+           entries.Any(e=>!Reviewable(e.Image))) return false;
+        if(!Audit("review-job",app.Id,tree.Id))return false;
+        tree.Review(entries);
+        return true;
+    }
     void AddManagementMenu(ContextMenuStrip menu) {
+        
         foreach(var mode in new[]{"proxy","direct"}) {
             string choice=mode;
             MenuAction(menu,choice=="proxy"?"预览代理方案":"预览直连方案",delegate {
@@ -277,8 +306,26 @@ internal sealed partial class BasketForm {
         }
         MenuAction(menu,"撤销选中应用的路由授权",delegate {
             var app=GetSelectedApp(); if(app==null) return;
-            CancelRoutes(app); Audit("cancel-routes",app.Id,"-"); feedback.Text="已撤销授权，不改变运行中的进程";
+            CancelRoutes(app); Audit("cancel-routes",app.Id,"-"); if(!pendingRestore) feedback.Text=app==laneApp?"已撤销授权，已恢复 HTTP":"已撤销授权，不改变运行中的进程";
         });
+        MenuAction(menu,"分析本次启动的关联程序（只读 10 分钟）…",delegate {
+            var app=GetSelectedApp();
+            if(ReviewGroup(app,ConfirmLocal)) {
+                feedback.Text="已授权本次关联分析，刷新进程树可查看当前连接";
+                ShowTree();
+            } else feedback.Text="未开启分析。请确认已专用启动普通应用且进程仍在运行。";
+        });
+        MenuAction(menu,"结束本次关联分析",delegate {
+            var app=GetSelectedApp(); LaunchTree active;
+            if(app!=null && trees.TryGetValue(app.Id,out active)) {
+                active.ClearReview(); Audit("review-stop",app.Id,active.Id);
+                feedback.Text="关联分析已结束，原有单独授权不变";
+            }
+        });
+        MenuAction(menu,"浏览器直连与代理资料 · 切换共用或独立…",ToggleSharing);
+        MenuAction(menu,"诊断游戏、Skydive 或 Edge…",delegate { using(var dialog=new SceneWindow())dialog.ShowDialog(this); });
+        MenuAction(menu,"启动可切换线路的浏览器…",OpenLane);
+        MenuAction(menu,"结束线路切换授权并恢复 HTTP",EndLaneGrant);
         MenuAction(menu,"选择该应用的 AI 权限…",AskPermissions);
         MenuAction(menu,"允许 AI 登记本机应用…",StageCandidate);
         MenuAction(menu,"允许 AI 提交一次回环线路草稿…",delegate {
