@@ -1,4 +1,4 @@
-﻿# basketctl 0.1.17 · schema 2
+# basketctl 0.1.18 · schema 2
 
 CLI 语法为 dist\basketctl.exe 操作名 参数列表，参数按表中顺序逐个传递。成功退出码 0，失败为 1，标准输出一行 UTF-8 JSON。先查 status 和 capabilities。字段包括 schema、ok、code、data、routingVerified。旧单次写入回执含 operation、request，后者对应本次 approval。成功回执须配合只读查询验证。版本 0.1.13 的专用启动名称 launch 保留。
 

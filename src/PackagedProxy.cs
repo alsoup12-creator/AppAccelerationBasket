@@ -28,7 +28,7 @@ internal static class PackagedProxy {
  #if MOCK_STATE
  internal static readonly string State = Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"mock-state");
 #else
- internal static readonly string State = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AppAccelerationBasket.AI017");
+ internal static readonly string State = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AppAccelerationBasket.runtime");
 #endif
  internal static readonly string Logs = Path.Combine(State,"logs");
  static string ResultPath(string id) { Guid parsed; if(!Guid.TryParseExact(id,"N",out parsed)) throw new ArgumentException("Invalid request id"); return Path.Combine(State,"launch-results",id+".json"); }

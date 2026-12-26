@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
@@ -77,7 +77,7 @@ internal sealed partial class BasketForm {
         Prune();
         switch(a[0]) {
             case "session": case "batch-preview": case "batch-apply": return TaskControl(a);
-            case "status": return Wire.Result("ok",new {version="0.1.17",pid=Process.GetCurrentProcess().Id,apps=stateBlocked?(int?)null:apps.Count,loadShape,loadError,retryRequired=stateBlocked,launchInProgress,networkSwitchInProgress,sessionActive=proxySession.Active,networkWrite=false});
+            case "status": return Wire.Result("ok",new {version="0.1.18",pid=Process.GetCurrentProcess().Id,apps=stateBlocked?(int?)null:apps.Count,loadShape,loadError,retryRequired=stateBlocked,launchInProgress,networkSwitchInProgress,sessionActive=proxySession.Active,networkWrite=false});
             case "diagnose":
                 bool current=checkedLine==LineKey(p);
                 return Wire.Result("ok",new {protocol=p.Type,port=p.Port,local=IsLoopback(p.Host),lastHandshake=current?(handshake?"passed":"failed"):"unknown",utc=current?checkedAt:null,activeProbe=false,readyForApproval=Ready(p)});

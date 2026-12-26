@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.IO.Pipes;
 using System.Security.Principal;
@@ -67,7 +67,7 @@ internal static class Cli {
         if(method=="initialize") {
             string v=Get(p,"protocolVersion") as string;
             if(!new[]{"2024-11-05","2025-03-26","2025-06-18","2025-11-25"}.Contains(v)) v="2025-06-18";
-            result=new {protocolVersion=v,capabilities=new {tools=new {}},serverInfo=new {name="basket",version="0.1.17"}};
+            result=new {protocolVersion=v,capabilities=new {tools=new {}},serverInfo=new {name="basket",version="0.1.18"}};
             initialized=true;
         } else if(method=="ping") result=new {};
         else if(!initialized) return Error(id,-32002,"Initialize first");

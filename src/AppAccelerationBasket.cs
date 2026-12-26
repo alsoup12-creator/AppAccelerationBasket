@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -22,9 +22,9 @@ using Microsoft.Win32;
 [assembly: AssemblyCompany("alsoup12-creator")]
 [assembly: AssemblyProduct("应用加速箩筐")]
 [assembly: AssemblyCopyright("Copyright © 2026 alsoup12-creator")]
-[assembly: AssemblyVersion("0.1.17.0")]
-[assembly: AssemblyFileVersion("0.1.17.0")]
-[assembly: AssemblyInformationalVersion("0.1.17")]
+[assembly: AssemblyVersion("0.1.18.0")]
+[assembly: AssemblyFileVersion("0.1.18.0")]
+[assembly: AssemblyInformationalVersion("0.1.18")]
 
 internal static class Program
 {
@@ -48,7 +48,13 @@ internal static class Program
             }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            var form=new BasketForm(); form.Shown+=delegate { form.EnableControl(); }; Application.Run(form);
+            string directory;
+            try { directory=BasketForm.UserDirectory(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)); }
+            catch(Exception e) {
+                MessageBox.Show("无法确认原有名单目录，已停止启动，避免创建空名单。\n"+e.Message,"箩筐数据保护");
+                return;
+            }
+            var form=new BasketForm(directory,null,null); form.Shown+=delegate { form.EnableControl(); }; Application.Run(form);
         }
     }
 }
@@ -243,7 +249,7 @@ internal sealed partial class BasketForm : Form
     [DllImport("user32.dll")]
     private static extern bool IsIconic(IntPtr window);
 
-    public BasketForm() : this(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AppAccelerationBasket.AI017"), null, null) { }
+    public BasketForm() : this(UserDirectory(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)), null, null) { }
 
     internal BasketForm(string directory, SystemProxySession session, Action<string, string> logger)
     {
@@ -252,7 +258,7 @@ internal sealed partial class BasketForm : Form
         stateFile = Path.Combine(stateDirectory, "basket.json");
         backupFile = Path.Combine(stateDirectory, "windows-proxy-backup.json");
         browserProfilesDirectory = Path.Combine(stateDirectory, "browser-profiles");
-        LogEvent("session.start", "version=0.1.17; proxyUnchanged=true");
+        LogEvent("session.start", "version=0.1.18; proxyUnchanged=true");
         proxySession = session ?? new SystemProxySession(Path.Combine(stateDirectory, "proxy-session-dev8.json"), WinInetProxy.Read, WinInetProxy.WriteFlags, LogEvent);
         ProxyRestoreResult startupRestore = ProxyRestoreResult.NoSession;
         try { startupRestore = proxySession.Restore("startup-recovery"); }
@@ -275,7 +281,7 @@ internal sealed partial class BasketForm : Form
 
     private void BuildInterface()
     {
-        Text = "应用加速箩筐 v0.1.17 管理会话预览版";
+        Text = "应用加速箩筐 v0.1.18 管理会话预览版";
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(900, 728);
         MinimumSize = SizeFromClientSize(new Size(900, 640));
@@ -734,7 +740,7 @@ internal sealed partial class BasketForm : Form
         RebuildList();
         if (legacyAdjusted) feedback.Text="已在内存兼容旧登记";
         if(loadShape=="singleton") feedback.Text="已兼容旧版单项列表，读取 1 条";
-        if(loadShape=="missing" && String.IsNullOrEmpty(feedback.Text)) feedback.Text="独立配置尚无列表。右键列表可合并导入旧登记。";
+        if(loadShape=="missing" && String.IsNullOrEmpty(feedback.Text)) feedback.Text="当前配置尚无列表。右键列表可合并导入旧登记。";
     }
 
     private void SaveState()

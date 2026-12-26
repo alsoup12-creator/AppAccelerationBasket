@@ -78,6 +78,30 @@ internal sealed partial class BasketForm {
         }
         if(args.Length>0) return Round(args[0]);
         Application.EnableVisualStyles();
+        var local=Directory.CreateDirectory(Path.Combine(root,"upgrade")).FullName;
+        Check(UserDirectory(local)==Path.Combine(local,"AppAccelerationBasket"),"fresh stable location");
+        var old=Directory.CreateDirectory(Path.Combine(local,"AppAccelerationBasket.AI016")).FullName;
+        var records=Enumerable.Range(1,9).Select(i=>new BasketApp{Id=i.ToString("x32"),Name="Test"+i,Path=Path.Combine(local,"Test"+i+".exe"),Enabled=true,Adapter=i==1?"Browser":"Generic"}).ToArray();
+        var original=Path.Combine(old,"basket.json");
+        File.WriteAllText(original,js.Serialize(new {Apps=records}));
+        var profile=Directory.CreateDirectory(Path.Combine(old,"browser-profiles",records[0].Id)).FullName;
+        File.WriteAllText(Path.Combine(profile,"sample"),"retained");
+        Check(UserDirectory(local)==old && Directory.GetFiles(old,"*.bak").Length==1,"first adoption and backup");
+        File.WriteAllText(Path.Combine(Directory.CreateDirectory(Path.Combine(local,"AppAccelerationBasket.AI017")).FullName,"basket.json"),good);
+        using(var upgraded=OpenSample(UserDirectory(local))) {
+            Check(upgraded.apps.Select(x=>x.Id).SequenceEqual(records.Select(x=>x.Id)),"nine IDs preserved despite newer preview");
+            Check(File.ReadAllText(Path.Combine(upgraded.browserProfilesDirectory,upgraded.apps[0].Id,"sample"))=="retained","same profile path");
+            upgraded.SaveState();
+        }
+        using(var again=OpenSample(UserDirectory(local))) Check(again.apps.Count==9 && again.apps[0].Id==records[0].Id,"save and reopen");
+        File.Move(original,original+".offline");
+        bool blocked=false;
+        try{UserDirectory(local);}catch(IOException){blocked=true;}
+        Check(blocked,"missing pinned list blocks fallback");
+        File.WriteAllText(Path.Combine(local,"AppAccelerationBasket.profile"),"../other");
+        blocked=false;
+        try{UserDirectory(local);}catch(InvalidDataException){blocked=true;}
+        Check(blocked,"reject invalid pin");
         Probe("emptyList","{\"Apps\":[]}");
         Probe("missingList","{}");
         Probe("array",good);

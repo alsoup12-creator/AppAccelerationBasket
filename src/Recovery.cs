@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -8,6 +8,46 @@ using System.Web.Script.Serialization;
 using Map=System.Collections.Generic.Dictionary<string,object>;
 
 internal sealed partial class BasketForm {
+    // These are historical directory names, never derive them from the build number.
+    internal static string UserDirectory(string local) {
+        const string standard="AppAccelerationBasket";
+        var names=new[]{standard,standard+".AI013",standard+".AI014",standard+".AI015",standard+".AI016",standard+".AI017"};
+        var marker=Path.Combine(local,standard+".profile");
+        if(File.Exists(marker)) {
+            var name=File.ReadAllText(marker).Trim();
+            if(!names.Contains(name)) throw new InvalidDataException("无效的数据目录标记："+marker);
+            var dir=Path.Combine(local,name);
+            if(!File.Exists(Path.Combine(dir,"basket.json"))) throw new IOException("找不到原名单："+dir);
+            return dir;
+        }
+        var sources=names.Select(n=>Path.Combine(local,n)).Where(d=>File.Exists(Path.Combine(d,"basket.json")))
+            .OrderByDescending(d=>File.GetLastWriteTimeUtc(Path.Combine(d,"basket.json"))).ToArray();
+        if(sources.Length==0) return Path.Combine(local,standard);
+        string chosen=sources[0];
+        if(sources.Length>1) {
+            chosen=null;
+            foreach(var dir in sources) {
+                var file=Path.Combine(dir,"basket.json");
+                string info;
+                try {string shape; info=ReadEntries(Document(ReadDocument(file),false),out shape).Count+" 项";}
+                catch {info="读取异常";}
+                var answer=MessageBox.Show("首次升级发现多套名单。以后沿用此目录及其浏览器资料吗？\n"+dir+
+                    "\n"+info+" · "+File.GetLastWriteTime(file)+"\n是：固定使用    否：查看下一套    取消：停止启动",
+                    "选择沿用的名单",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Question);
+                if(answer==DialogResult.Cancel) break;
+                if(answer==DialogResult.Yes){chosen=dir;break;}
+            }
+            if(chosen==null) throw new OperationCanceledException("未选择名单，旧资料保持原样。");
+        }
+        var config=Path.Combine(chosen,"basket.json");
+        string format;
+        ReadEntries(Document(ReadDocument(config),false),out format);
+        File.Copy(config,config+".before-upgrade-"+Guid.NewGuid().ToString("N")+".bak");
+        var temp=marker+"."+Guid.NewGuid().ToString("N");
+        File.WriteAllText(temp,Path.GetFileName(chosen),new UTF8Encoding(false));
+        File.Move(temp,marker);
+        return chosen;
+    }
     string loadError;
     string loadShape="missing";
     bool stateBlocked;
@@ -86,7 +126,7 @@ internal sealed partial class BasketForm {
         }
         feedback.Text="列表读取失败 "+loadError+"，右键重试（已禁止保存）";
         feedback.ForeColor=System.Drawing.Color.Firebrick;
-        Text="应用加速箩筐 v0.1.17 · 配置读取失败 "+loadError+" · 右键列表重试";
+        Text="应用加速箩筐 v0.1.18 · 配置读取失败 "+loadError+" · 右键列表重试";
     }
     void RetryState() {
         if(!stateBlocked && (apps.Count!=0 || diskRevision!="")) {feedback.Text="已有配置，请使用合并导入"; return;}
@@ -95,7 +135,7 @@ internal sealed partial class BasketForm {
         if(stateBlocked) return;
         foreach(var pair in savedControls) pair.Key.Enabled=pair.Value;
         savedControls.Clear();
-        Text="应用加速箩筐 v0.1.17 管理会话预览版";
+        Text="应用加速箩筐 v0.1.18 管理会话预览版";
         RefreshEverything();
         feedback.ForeColor=System.Drawing.Color.DarkGreen;
         feedback.Text="读取成功，共 "+apps.Count+" 项";

@@ -1,4 +1,4 @@
-﻿#requires -Version 7.0
+#requires -Version 7.0
 [CmdletBinding()]
 param([string[]]$Enable=@(),[string[]]$Disable=@(),[string]$Select,[switch]$Apply)
 $ErrorActionPreference='Stop'
@@ -18,7 +18,7 @@ function Join-EntryIds([string[]]$names){
     return (($names|ForEach-Object { Resolve-Entry $_ }) -join ',')
 }
 $state=Invoke-BasketCli status
-if($state.version -ne '0.1.17' -or $state.retryRequired){throw 'Check preview version and list load status.'}
+if($state.version -ne '0.1.18' -or $state.retryRequired){throw 'Check preview version and list load status.'}
 $scope=Invoke-BasketCli session
 if(!$scope.active){throw 'No active GUI management session.'}
 $on=Join-EntryIds $Enable
