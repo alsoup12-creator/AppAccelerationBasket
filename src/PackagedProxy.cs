@@ -25,7 +25,11 @@ internal sealed class ProxyLaunchRequest { public string Id; public string Host;
 internal sealed class LaunchReceiptPendingException : Exception { public LaunchReceiptPendingException() : base("启动回报尚未确认。请观察 Codex；当前网络模式暂时保留，未自动判定失败。关闭箩筐可恢复原网络。") { } }
 internal sealed class ProxyLaunchResult { public string Id; public int Pid; public string Error; public string Identity; }
 internal static class PackagedProxy {
- internal static readonly string State = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AppAccelerationBasket");
+ #if MOCK_STATE
+ internal static readonly string State = Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"mock-state");
+#else
+ internal static readonly string State = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AppAccelerationBasket.AI015");
+#endif
  internal static readonly string Logs = Path.Combine(State,"logs");
  static string ResultPath(string id) { Guid parsed; if(!Guid.TryParseExact(id,"N",out parsed)) throw new ArgumentException("Invalid request id"); return Path.Combine(State,"launch-results",id+".json"); }
  internal static void Log(string id,string action,string detail) {
@@ -117,8 +121,8 @@ internal static class PackagedProxy {
  internal static int LaunchVerified(string exe,string args,string proxy,string expected,string request,bool run = true,string treeId=null,string lan=null,string cwd=null) {
   var values=new SortedDictionary<string,string>(StringComparer.OrdinalIgnoreCase);
   foreach(DictionaryEntry pair in Environment.GetEnvironmentVariables())values[(string)pair.Key]=(string)pair.Value;
-  foreach(string key in new[]{"HTTP_PROXY","HTTPS_PROXY","ALL_PROXY","http_proxy","https_proxy","all_proxy"})values[key]=proxy;
-  values["NO_PROXY"]=LaunchTree.Bypass(lan,false);values["NODE_USE_ENV_PROXY"]="1";
+  foreach(string key in new[]{"HTTP_PROXY","HTTPS_PROXY","ALL_PROXY","http_proxy","https_proxy","all_proxy"}) { if(proxy==null) values.Remove(key); else values[key]=proxy; }
+  values["NO_PROXY"]=proxy==null?"*":LaunchTree.Bypass(lan,false); if(proxy==null) values.Remove("NODE_USE_ENV_PROXY"); else values["NODE_USE_ENV_PROXY"]="1";
   var block=new StringBuilder();foreach(var pair in values)block.Append(pair.Key).Append('=').Append(pair.Value).Append('\0');block.Append('\0');
   IntPtr environment=Marshal.StringToHGlobalUni(block.ToString()); PROCESS_INFORMATION pi=new PROCESS_INFORMATION();bool resumed=false;
   try {STARTUPINFO si=new STARTUPINFO();si.cb=Marshal.SizeOf(typeof(STARTUPINFO));

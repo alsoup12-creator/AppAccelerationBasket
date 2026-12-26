@@ -1,0 +1,52 @@
+PASS same running fixture, no network writes ok
+PASS proxy preview before launch
+PASS strict routing enum
+PASS UTF8, approval, redacted paths
+PASS mock handshake, no routing claim
+PASS invalid approval denied
+PASS no side effect
+PASS no extra arguments
+PASS no system switch
+PASS disconnect and oversized IPC
+PASS queued write timeout
+PASS expired write cancelled
+PASS concurrent requests return same receipt
+PASS launcher main helper edges and inherited proxy marker at loopback mock
+PASS no inferred external routing
+PASS live job membership
+PASS GUI revoke and preview menu
+PASS no in-place reroute
+PASS per mode scoped plan
+PASS wrong launch credential rejected
+PASS direct request ok
+PASS child inherited direct hints and reached loopback origin
+PASS job child and uncertainty
+PASS revoke preserves live job
+PASS revoke cancels unused grants
+PASS MCP handshake, tools, shared tree
+PASS MCP malformed and oversized frames recover
+PASS two audited starts
+PASS discover 21 operations
+PASS reject unapproved registration
+PASS register selected candidate ok
+PASS registration replay without duplicate
+PASS registered app manageable without execution permission
+PASS reject wrong app
+PASS reject wrong operation
+PASS GUI selection reflected in CLI
+PASS external edit preserved
+PASS disable
+PASS enable
+PASS reject public bypass
+PASS atomic private LAN update
+PASS replay payload mismatch
+PASS reject remote proxy proposal
+PASS MCP typed draft does not apply or persist
+PASS locked file rollback save_failed
+PASS failed receipt cannot execute on replay
+PASS normal process launch ok
+PASS normal receipt replay
+PASS remove keeps executable
+PASS simulated GUI confirmation commits preview profile and invalidates handshake
+PASS no pending temporary state files
+PASS offline after graceful shutdown

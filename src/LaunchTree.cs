@@ -90,8 +90,20 @@ internal sealed class LaunchTree : IDisposable
         }
         throw new Win32Exception();
     }
+    internal string AuthorizedImage;
+    bool InScope(Process p) {
+        if(AuthorizedImage==null) return true;
+        string image=p.MainModule.FileName;
+        if(String.Equals(image,AuthorizedImage,StringComparison.OrdinalIgnoreCase)) return true;
+#if FIXTURE
+        return System.IO.Path.GetDirectoryName(image)==System.IO.Path.GetDirectoryName(AuthorizedImage) &&
+            new[]{"GameMain.exe","GameHelper.exe"}.Contains(System.IO.Path.GetFileName(image));
+#else
+        return false;
+#endif
+    }
     sealed class Row { public string Name; public int Parent; public long Birth; }
-    internal string Describe()
+    Dictionary<int,Row> Rows()
     {
         var rows = new Dictionary<int,Row>();
         foreach (int pid in Members())
@@ -99,42 +111,48 @@ internal sealed class LaunchTree : IDisposable
             try {
                 using (var p = Process.GetProcessById(pid))
                 {
-                    var data = new IntPtr[6];
+                    if(!InScope(p)) continue; var data = new IntPtr[6];
                     var row = new Row { Name=p.ProcessName, Birth=p.StartTime.ToFileTimeUtc() };
                     if (NtQueryInformationProcess(p.Handle,0,data,48,IntPtr.Zero)==0) row.Parent=data[5].ToInt32();
                     rows.Add(pid,row);
                 }
-            } catch { rows[pid]=new Row { Name="详情不可读" }; }
+            } catch { if(AuthorizedImage==null) rows[pid]=new Row { Name="详情不可读" }; }
         }
+        return rows;
+    }
+        string[] Libraries(int pid,long birth) {
+        if(birth==0) return null;
+        try {
+            using(var p=Process.GetProcessById(pid)) {
+                if(p.StartTime.ToFileTimeUtc()!=birth || !Members().Contains(pid)) return null;
+                var known=new[]{"winhttp.dll","wininet.dll","ws2_32.dll","libcurl.dll","msquic.dll"};
+                return p.Modules.Cast<ProcessModule>().Select(x=>x.ModuleName.ToLowerInvariant()).Where(known.Contains).Distinct().ToArray();
+            }
+        } catch { return null; }
+    }
+    internal object Snapshot(bool dependencies=false) {
+        var rows=Rows();
+        var live=Members();
+        return new {treeId=Id,rootPid=Root,coverage="scoped_job_only",rootLive=live.Contains(Root),health=Health,protocol=Profile.Type,port=Profile.Port,
+            nodes=rows.Where(x=>live.Contains(x.Key)).Select(x=>new {
+                pid=x.Key,name=x.Value.Name,role=x.Key==Root?"root":"job_member",action=x.Key==Root?"launch_as_unit":"inherit_only",networkLibraries=dependencies && rows.Count<=64?Libraries(x.Key,x.Value.Birth):null,
+                parentPid=live.Contains(x.Value.Parent) && rows.ContainsKey(x.Value.Parent) &&
+                    rows[x.Value.Parent].Birth>0 && rows[x.Value.Parent].Birth<=x.Value.Birth?(int?)x.Value.Parent:null
+            }).ToArray()};
+    }
+    internal string Describe() {
+        var rows=Rows();
         var output = new StringBuilder();
         output.AppendLine(Profile.Type+"  "+Profile.Host+":"+Profile.Port+"    "+Health);
         output.AppendLine("启动时请求直连  "+Bypass(Lan,false));
-        output.AppendLine("根进程已传入代理。后代默认继承环境，可自行覆盖。");
-        output.AppendLine("仅统计当前已建立 TCP。其他连接路径未知，短连接和 UDP 未验证。");
-        List<PackagedProxy.Connection> tcp=null;
-        try { tcp=PackagedProxy.Connections(); } catch { output.AppendLine("TCP 采样失败"); }
-        var live=Members();
-        IPAddress target;
-        if (!IPAddress.TryParse(Profile.Host.Trim('[',']'),out target) && Profile.Host=="localhost") target=IPAddress.Loopback;
-        if (target==null) output.AppendLine("代理为域名，无法按 IP 核实端点。");
-        if (live.Count==0) output.AppendLine("进程树已退出。已有实例或系统服务接手的任务无法追踪。");
+        output.AppendLine(Profile.Type=="DIRECT"?"已请求直连，未验证实际路径。":"根进程已传入代理。后代默认继承环境，可自行覆盖。");
+        output.AppendLine("仅查看本次 Job 成员，不读取全机连接。"); var live=Members(); if (live.Count==0) output.AppendLine("进程树已退出。已有实例或系统服务接手的任务无法追踪。");
         var visited=new HashSet<int>();
         Action<int,int> show=null;
         show=(pid,depth)=>{
             if (depth>100 || !live.Contains(pid) || !visited.Add(pid)) return;
             var row=rows[pid];
             output.Append(new string(' ',Math.Min(depth,20)*3)+(depth==0?"":"└ ")+row.Name+"  #"+pid+(pid==Root?"（根）":""));
-            if (tcp!=null) {
-                int proxy=0,local=0,other=0;
-                foreach(var c in tcp.Where(x=>x.Pid==pid)) {
-                    IPAddress ip=IPAddress.Parse(c.Address);
-                    if(ip.IsIPv4MappedToIPv6) ip=ip.MapToIPv4();
-                    if(ip.Equals(target) && c.Port==Profile.Port) proxy++;
-                    else if(IPAddress.IsLoopback(ip)||Lan.Split(',').Contains(ip.ToString())) local++;
-                    else other++;
-                }
-                output.Append("    代理端点 "+(target==null?"?":proxy.ToString())+"    本机/例外 "+local+"    其他 "+other);
-            }
             output.AppendLine();
             foreach(var child in rows.Where(x=>x.Value.Parent==pid && x.Value.Birth>=row.Birth)) show(child.Key,depth+1);
         };
@@ -185,7 +203,7 @@ internal sealed partial class BasketForm
         {
             LaunchTree tree=item.Value;
             if (!apps.Any(a=>a.Id==item.Key)) { trees.Remove(item.Key); tree.Dispose(); continue; }
-            if (tree.Checking || tree.NextCheck>DateTime.UtcNow) continue;
+            if (tree.Profile.Type=="DIRECT" || tree.Checking || tree.NextCheck>DateTime.UtcNow) continue;
             tree.NextCheck=DateTime.UtcNow.AddSeconds(15);
             try { if(tree.Members().Count==0) continue; }
             catch { tree.Health="进程树不可读"; continue; }

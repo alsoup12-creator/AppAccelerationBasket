@@ -1,0 +1,59 @@
+{
+  "id": "9219d029f375424a9eb772bbb4c4a47d",
+  "mode": "proxy",
+  "observed": {
+    "treeId": "fd446d3632a844ecb22dbb6515c640d4",
+    "rootPid": 16928,
+    "coverage": "scoped_job_only",
+    "rootLive": true,
+    "health": "启动握手通过",
+    "protocol": "HTTP",
+    "port": 64888,
+    "nodes": [
+      {
+        "pid": 16928,
+        "name": "GameLauncher",
+        "role": "root",
+        "action": "launch_as_unit",
+        "networkLibraries": [],
+        "parentPid": null
+      },
+      {
+        "pid": 34144,
+        "name": "GameMain",
+        "role": "job_member",
+        "action": "inherit_only",
+        "networkLibraries": [],
+        "parentPid": 16928
+      },
+      {
+        "pid": 18372,
+        "name": "GameHelper",
+        "role": "job_member",
+        "action": "inherit_only",
+        "networkLibraries": [
+          "ws2_32.dll"
+        ],
+        "parentPid": 34144
+      }
+    ]
+  },
+  "decision": "launch_root_only",
+  "independentLauncher": "unknown",
+  "externalServices": "excluded",
+  "actualTraffic": "unknown",
+  "applyCommand": "launch",
+  "requiresRestart": true,
+  "approved": false,
+  "state": "restart_required",
+  "proxy": {
+    "protocol": "HTTP",
+    "host": "127.0.0.1",
+    "port": 64888
+  },
+  "exceptions": null,
+  "mechanism": "environment_only",
+  "scope": "next_root_and_inheriting_descendants",
+  "systemChange": false,
+  "liveMutation": false
+}

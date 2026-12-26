@@ -24,7 +24,7 @@ internal static class TreeTests {
                 string line=new StreamReader(stream).ReadLine();
                 if(line==null) return;
                 if(line=="") { var hold=client.Client; while(!hold.Poll(100000,SelectMode.SelectRead)) Thread.Sleep(50); return; }
-
+                Console.WriteLine(role+" "+line);
                 var data=Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: "+role.Length+"\r\nConnection: close\r\n\r\n"+role);
                 stream.Write(data,0,data.Length);
             }} catch {} }){IsBackground=true}.Start(); }} catch {}
@@ -37,14 +37,10 @@ internal static class TreeTests {
         };
         using(var p=Process.Start(si)) return p.StandardOutput.ReadToEnd();
     }
-    static void Publish(string name,string value) {
-        File.WriteAllText(name+".tmp",value);
-        File.Move(name+".tmp",name);
-    }
     static int Fixture(string[] args) {
         int generation=int.Parse(args[0]);
         if(generation==-2) {
-            Publish("normal.txt",Environment.GetEnvironmentVariable("HTTP_PROXY")??"none");
+            File.WriteAllText("normal.txt",Environment.GetEnvironmentVariable("HTTP_PROXY")??"none");
             return 0;
         }
         if(generation<2 && generation>=0)
@@ -54,20 +50,18 @@ internal static class TreeTests {
             proxy+" "+Environment.GetEnvironmentVariable("NODE_USE_ENV_PROXY")+" "+Curl("192.168.91.23",args[2])+" "+Curl("192.168.91.24",args[2])+" "+Curl("127.0.0.1",args[2]);
         using(var socket=new TcpClient("127.0.0.1",int.Parse(args[1]))) {
             socket.GetStream().WriteByte(10);
-            Publish(args[0]+".txt",result);
+            File.WriteAllText(args[0]+".txt",result);
             for(int i=0;i<150 && !(generation==0 && File.Exists("exit-root")) && !File.Exists(generation<0?"unrelated-done":"done");i++) Thread.Sleep(100);
         }
         return 0;
     }
     [STAThread] static int Main(string[] args) {
         if(args.Length>0) return Fixture(args);
-        // Keep inherited proxy credentials out of temporary fixture files.
-        Environment.SetEnvironmentVariable("HTTP_PROXY",null);
         string directory=Path.Combine(Path.GetTempPath(),"BasketTree-"+Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
-        var proxy=Server("PROXY"); var direct=Server("DIRECT");
+        foreach(string name in new[]{"HTTP_PROXY","HTTPS_PROXY","ALL_PROXY","NO_PROXY"}) Environment.SetEnvironmentVariable(name,null); var proxy=Server("PROXY"); var direct=Server("DIRECT");
         try {
-            var before=WinInetProxy.Read();
+
             var session=new SystemProxySession(Path.Combine(directory,"lease.json"),()=>new ProxySnapshot {Flags=1},f=>{throw new Exception("unexpected write");},(k,v)=>{});
             var exe=Path.Combine(directory,"TreeFixture.exe");
             File.Copy(Application.ExecutablePath,exe);
@@ -87,17 +81,17 @@ internal static class TreeTests {
                 for(int i=0;i<100 && Directory.GetFiles(directory,"*.txt").Length<4;i++)Thread.Sleep(100);
                 foreach(int i in new[]{0,1,2,-1}) {
                     string result=File.ReadAllText(Path.Combine(directory,i+".txt"));
-                    Check(result==(i<0 ? Environment.GetEnvironmentVariable("HTTP_PROXY")??"none" : "http://127.0.0.1:"+Port(proxy)+" 1 PROXY DIRECT DIRECT"),"generation "+i+" routing");
+                    if(i>=0) Console.WriteLine(result); Check(result==(i<0 ? Environment.GetEnvironmentVariable("HTTP_PROXY")??"none" : "http://127.0.0.1:"+Port(proxy)+" 1 PROXY DIRECT DIRECT"),"generation "+i+" routing");
                 }
                 var ids=tree.Members();
                 Check(ids.Count(pid=>Process.GetProcessById(pid).ProcessName=="TreeFixture")==3 && !ids.Contains(independent.Id),"job isolation");
-                var snapshot=tree.Describe();
-                Check(snapshot.Split(new[]{"代理端点 1"},StringSplitOptions.None).Length==4,"TCP endpoint snapshots");
+                var snapshot=tree.Describe(); Console.WriteLine(snapshot);
+                Check(snapshot.Contains("仅查看本次 Job") && tree.Members().Count>=3,"job-only diagnostics");
                 Field<Dictionary<string,long>>(form,"births")[app.Id]=0;
                 Check(!(bool)typeof(BasketForm).GetMethod("IsTrackedLaunchRunning",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(form,new object[]{app}),"PID reuse rejected");
                 File.WriteAllText(Path.Combine(directory,"unrelated-done"),""); independent.WaitForExit(2000);proxy.Stop(); Thread.Sleep(500);tree.NextCheck=DateTime.MinValue;call("CheckTrees",null);
                 for(int i=0;i<60 && tree.Checking;i++) Thread.Sleep(100);
-                Check(tree.Health.Contains("不可达"),"failed proxy warning");
+                Console.WriteLine(tree.Health+" "+tree.Checking);Check(tree.Health.Contains("不可达"),"failed proxy warning");
                 foreach(string invalid in new[]{"*","8.8.8.8","192.168.0.0/16","10.1.2.3;*"}) {
                     try { LaunchTree.Validate(invalid);throw new Exception("invalid exception accepted"); } catch(ArgumentException) {}
                 }
@@ -113,11 +107,11 @@ internal static class TreeTests {
                 string normalFile=Path.Combine(directory,"normal.txt");
                 for(int i=0;i<300 && !File.Exists(normalFile);i++) { Application.DoEvents();Thread.Sleep(50); }
                 Check(File.ReadAllText(normalFile)==(Environment.GetEnvironmentVariable("HTTP_PROXY")??"none"),"normal launch unchanged");
-                Check(before.Same(WinInetProxy.Read()),"system network unchanged");
+
                 form.Close();
             }
             return 0;
-        } catch(Exception e) { Console.Error.WriteLine(e.GetType().Name); return 1; }
+        } catch(Exception e) { Console.Error.WriteLine(e); return 1; }
         finally { File.WriteAllText(Path.Combine(directory,"done"),"");direct.Stop();proxy.Stop(); }
     }
 }

@@ -1,0 +1,11 @@
+PASS dedicated button enabled
+PASS generation 0 routing
+PASS generation 1 routing
+PASS generation 2 routing
+PASS generation -1 routing
+PASS job isolation
+PASS job-only diagnostics
+PASS PID reuse rejected
+PASS failed proxy warning
+PASS surviving descendants after root exit
+PASS normal launch unchanged

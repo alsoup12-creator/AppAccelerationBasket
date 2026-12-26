@@ -1,0 +1,19 @@
+simulated lease approval, recovery prerequisite, expiry, external edit PASS
+enter / restore / resume repeated cycles PASS
+fresh backup after external edits and PAC restoration PASS
+crash recovery PASS
+external change preserved and reported PASS
+already direct mode selection without system writes PASS
+partial failure rollback PASS
+failed restore retains recovery record PASS
+listening local proxy restores; stopped local proxy keeps direct mode PASS
+UI proxy unavailable keeps original network PASS
+UI two-button cycles with no selected app or app launches PASS
+UI external change preservation and feedback PASS
+UI direct mode without false proxy restoration PASS
+UI switching lock and pending launch recovery PASS
+UI stopped proxy restore button and feedback PASS
+UI legacy proxy backup protection PASS
+UI startup recovery with stopped proxy PASS
+UI DPI remains stable when tray automation loads PASS
+UI layout and text fit PASS

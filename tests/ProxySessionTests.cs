@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
@@ -11,7 +11,23 @@ class ProxySessionTests
         string directory = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "session-" + Guid.NewGuid().ToString("N"));
         try
         {
-            if (args.Length > 0) { Console.WriteLine("Read-only WinINet flags=" + WinInetProxy.Read().Flags); return 0; }
+            // Simulation only. No timer or system writer is included in the product.
+            var simulated=new ProxySnapshot {Flags=5,Script="mock"};
+            int count=0,expires=-1;
+            var mock=new SystemProxySession(Path.Combine(directory,"simulation.json"),()=>simulated,
+                flags=>{count++; simulated=new ProxySnapshot{Flags=flags,Script=simulated.Script};},(k,v)=>{});
+            Action<bool,bool,int> begin=(approved,recoverable,ttl)=>{
+                if(!approved || !recoverable || ttl<1 || ttl>60 || mock.Active) return;
+                expires=ttl; mock.Enter();
+            };
+            Action<int> tick=now=>{if(mock.Active && now>=expires) mock.Restore("expiry");};
+            begin(false,true,60); begin(true,false,60); begin(true,true,61);
+            Check(count==0,"fail closed");
+            begin(true,true,30); tick(29); Check(count==1 && simulated.Flags==1,"before deadline");
+            tick(30); tick(31); Check(count==2 && simulated.Flags==5,"restore once");
+            begin(true,true,20); simulated.Script="external"; tick(20);
+            Check(count==3 && simulated.Script=="external" && !mock.Active,"external edit");
+            Console.WriteLine("simulated lease approval, recovery prerequisite, expiry, external edit PASS");
             string path = Path.Combine(directory, "lease.json");
             ProxySnapshot current = new ProxySnapshot { Flags = 11, Server = "local", Bypass = "local", Script = "" };
             int writes = 0;
