@@ -85,11 +85,39 @@ internal static class TreeTests {
                 }
                 var ids=tree.Members();
                 Check(ids.Count(pid=>Process.GetProcessById(pid).ProcessName=="TreeFixture")==3 && !ids.Contains(independent.Id),"job isolation");
+                Check(AppGroup.GameNames("GTA V","Launcher.exe").Contains("GTA5_Enhanced") &&
+                    !AppGroup.GameNames("GTA V","Launcher.exe").Contains("GTA5_BE") &&
+                    AppGroup.GameNames("MapleStory","Steam.exe").Contains("MapleStory") &&
+                    AppGroup.GameNames("Steam","Steam.exe").Contains("GTA5") && AppGroup.GameNames("Other","Other.exe").Length==0,"game and platform candidate filters");
+                call("CheckTrees",null);
+                for(int i=0;i<60 && tree.Group.Current.Hits<3;i++){Thread.Sleep(50);if(i%10==9)call("CheckTrees",null);}
+                var auto=tree.Group.Current;
+                Console.WriteLine(auto.Status+" "+auto.Details);
+                Check(auto.Count==3 && auto.Hits==3 && auto.Candidate==null && auto.Details.Contains("已连代理"),"automatic root and two generations, independent process excluded");
+                call("RefreshEverything",null);
+                var item=Field<ListView>(form,"appList").Items.Cast<ListViewItem>().First(x=>x.Tag==app);
+                Check(item.SubItems[2].Text.Contains("3 个进程") && item.ToolTipText.Contains("已连代理"),"group count and tooltip on main list");
+                var externalFile=Path.Combine(directory,Path.GetFileName(directory)+".exe");
+                File.Copy(Application.ExecutablePath,externalFile);
+                using(var external=Process.Start(new ProcessStartInfo(externalFile,"-3 "+ports){UseShellExecute=false,WorkingDirectory=directory,CreateNoWindow=true})){
+                    for(int i=0;i<60 && !File.Exists(Path.Combine(directory,"-3.txt"));i++)Thread.Sleep(50);
+                    tree.Group.Refresh();
+                    var pending=tree.Group.Current.Candidate;
+                    Check(pending!=null && pending.Pid==external.Id && tree.Group.Current.Count==3,"external game stays pending");
+                    var stale=new LaunchTree.Candidate{Pid=pending.Pid,Birth=pending.Birth-1,Image=pending.Image};
+                    Check(!tree.Group.Include(stale),"stale identity rejected");
+                    tree.Group.Refresh();
+                    Check(tree.Group.Include(pending) && tree.Group.Current.Count==4 && tree.Group.Current.Details.Contains("手动关联"),"confirmation joins observation group");
+                    Check(!tree.Members().Contains(external.Id) && !tree.Reviewed && !tree.Group.Include(pending),"no job or AI scope expansion");
+                }
                 var snapshot=tree.Describe(); Console.WriteLine(snapshot);
                 Check(snapshot.Contains("仅显示本次进程组") && snapshot.Contains("其中代理端点 1") && tree.Members().Count>=3,"job-only diagnostics");
                 Field<Dictionary<string,long>>(form,"births")[app.Id]=0;
                 Check(!(bool)typeof(BasketForm).GetMethod("IsTrackedLaunchRunning",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(form,new object[]{app}),"PID reuse rejected");
-                File.WriteAllText(Path.Combine(directory,"unrelated-done"),""); independent.WaitForExit(2000);proxy.Stop(); Thread.Sleep(500);tree.NextCheck=DateTime.MinValue;call("CheckTrees",null);
+                File.WriteAllText(Path.Combine(directory,"unrelated-done"),""); independent.WaitForExit(2000);
+                for(int i=0;i<30;i++){tree.Group.Refresh();if(tree.Group.Current.Count==3)break;Thread.Sleep(100);}
+                Check(tree.Group.Current.Count==3,"external game removed on exit");
+                proxy.Stop(); Thread.Sleep(500);tree.NextCheck=DateTime.MinValue;call("CheckTrees",null);
                 for(int i=0;i<60 && tree.Checking;i++) Thread.Sleep(100);
                 Console.WriteLine(tree.Health+" "+tree.Checking);Check(tree.Health.Contains("不可达"),"failed proxy warning");
                 foreach(string invalid in new[]{"*","8.8.8.8","192.168.0.0/16","10.1.2.3;*"}) {
@@ -98,6 +126,8 @@ internal static class TreeTests {
                 File.WriteAllText(Path.Combine(directory,"exit-root"),"");
                 for(int i=0;i<40 && tree.Members().Contains(tree.Root);i++) Thread.Sleep(50);
                 Check(!tree.Members().Contains(tree.Root) && LaunchTree.ReadJob(tree.Id).Count>=2,"surviving descendants after root exit");
+                tree.Group.Refresh();
+                Check(tree.Group.Current.Count==2 && !tree.Group.Current.Details.Contains("（主程序）"),"children remain grouped after root exit");
                 string normal=Path.Combine(directory,"NormalFixture.exe");
                 File.Copy(Application.ExecutablePath,normal);
                 var second=new BasketApp {Id="normal",Name="NormalFixture",Path=normal,WorkingDirectory=directory,Arguments="-2",Adapter="Generic",Enabled=true};
@@ -112,6 +142,6 @@ internal static class TreeTests {
             }
             return 0;
         } catch(Exception e) { Console.Error.WriteLine(e); return 1; }
-        finally { File.WriteAllText(Path.Combine(directory,"done"),"");direct.Stop();proxy.Stop(); }
+        finally { File.WriteAllText(Path.Combine(directory,"unrelated-done"),"");File.WriteAllText(Path.Combine(directory,"done"),"");direct.Stop();proxy.Stop(); }
     }
 }

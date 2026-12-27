@@ -43,7 +43,7 @@ internal sealed partial class BasketForm {
 
 internal sealed class SceneTrace {
     internal static readonly string[] Labels={"MapleStory","GTA V / Online","Skydive","Dot 与已登录的 Edge"};
-    static readonly string[][] Targets={
+    internal static readonly string[][] Targets={
         new[]{"MapleStory","MapleStory.exe64","MapleStory64","MapleStoryT"},
         new[]{"GTA5","GTA5_Enhanced","GTA5_Legacy","GTA5_BE"},
         new[]{"Skydive"},new[]{"msedge"}};

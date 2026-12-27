@@ -22,9 +22,9 @@ using Microsoft.Win32;
 [assembly: AssemblyCompany("alsoup12-creator")]
 [assembly: AssemblyProduct("应用加速箩筐")]
 [assembly: AssemblyCopyright("Copyright © 2026 alsoup12-creator")]
-[assembly: AssemblyVersion("0.1.27.0")]
-[assembly: AssemblyFileVersion("0.1.27.0")]
-[assembly: AssemblyInformationalVersion("0.1.27")]
+[assembly: AssemblyVersion("0.1.28.0")]
+[assembly: AssemblyFileVersion("0.1.28.0")]
+[assembly: AssemblyInformationalVersion("0.1.28")]
 
 internal static class Program
 {
@@ -264,7 +264,7 @@ internal sealed partial class BasketForm : Form
         stateFile = Path.Combine(stateDirectory, "basket.json");
         backupFile = Path.Combine(stateDirectory, "windows-proxy-backup.json");
         browserProfilesDirectory = Path.Combine(stateDirectory, "browser-profiles");
-        LogEvent("session.start", "version=0.1.27; proxyUnchanged=true");
+        LogEvent("session.start", "version=0.1.28; proxyUnchanged=true");
         proxySession = session ?? new SystemProxySession(Path.Combine(stateDirectory, "proxy-session-dev8.json"), WinInetProxy.Read, WinInetProxy.WriteFlags, LogEvent);
         ProxyRestoreResult startupRestore = ProxyRestoreResult.NoSession;
         try { startupRestore = proxySession.Restore("startup-recovery"); }
@@ -287,7 +287,7 @@ internal sealed partial class BasketForm : Form
 
     private void BuildInterface()
     {
-        Text = "应用加速箩筐 v0.1.27 增强版 · 预览";
+        Text = "应用加速箩筐 v0.1.28 增强版 · 预览";
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(900, 728);
         MinimumSize = SizeFromClientSize(new Size(900, 640));
@@ -1167,8 +1167,11 @@ internal sealed partial class BasketForm : Form
             if (item.SubItems[3].Text != app.Path)
             {
                 item.SubItems[3].Text = app.Path;
-                item.ToolTipText = app.Path;
             }
+            LaunchTree groupTree;
+            string info=trees.TryGetValue(app.Id,out groupTree) && groupTree.Group!=null ? groupTree.Group.Current.Details : "";
+            var tip=app.Path+(info.Length>0?Environment.NewLine+info:"");
+            if(item.ToolTipText!=tip)item.ToolTipText=tip;
         }
     }
 
@@ -1177,6 +1180,8 @@ internal sealed partial class BasketForm : Form
         LaunchTree tracked;
         if (trees.TryGetValue(app.Id,out tracked)) {
             try {
+                if(tracked.Group!=null && tracked.Group.Current.Status.Length>0 && !tracked.Health.Contains("不可达") && GetTrackedMode(app)!="Normal")
+                    return tracked.Group.Current.Status;
                 if (tracked.Members().Count>0) {
                     if (tracked.Health.Contains("不可达")) return "代理不可达，请检查线路";
                     if (GetTrackedMode(app)=="Normal" && IsTrackedLaunchRunning(app)) return "普通与专用并存，详见进程树";
@@ -1608,7 +1613,7 @@ internal sealed partial class BasketForm : Form
             feedback.Text = app.Adapter == "Codex"
                 ? "Codex 包身份已验证，已传入专用代理；正在记录实际连接，请正常使用后查看日志。"
                 : app.Adapter == "Discord" ? "Discord 已传入专用代理；请确认主界面加载，语音与视频需单独验证。"
-                : app.Name + " 已按专用方式启动；通用应用是否真正采用代理仍需实测。";
+                : app.Name + " 已启动，自动归组中。悬停看连接情况，点进程树核对。";
         }
         catch (LaunchReceiptPendingException error)
         {

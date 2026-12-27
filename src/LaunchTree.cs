@@ -27,6 +27,7 @@ internal sealed class LaunchTree : IDisposable
     internal readonly ProxyProfile Profile;
     internal readonly string Lan;
     internal int Root;
+    internal AppGroup Group;
     internal volatile string Health = "启动握手通过";
     internal DateTime NextCheck;
     internal volatile bool Checking;
@@ -270,6 +271,7 @@ internal sealed partial class BasketForm
     {
         var tree=new LaunchTree(proxy,app.Lan);
         try {
+            tree.Group=new AppGroup(tree,app);
             if (app.Adapter=="Codex")
                 launchedProcessIds[app.Id]=PackagedProxy.Start(proxy.Host,proxy.Port,proxy.Type,app.Arguments,false,tree.Id,tree.Lan);
             else LaunchApp(app,proxy,tree);
@@ -278,6 +280,7 @@ internal sealed partial class BasketForm
         LaunchTree previous;
         if (trees.TryGetValue(app.Id,out previous)) previous.Dispose();
         trees[app.Id]=tree;
+        tree.Group.Schedule();
     }
     void RememberBirth(string id)
     {
@@ -304,6 +307,7 @@ internal sealed partial class BasketForm
         {
             LaunchTree tree=item.Value;
             if (!apps.Any(a=>a.Id==item.Key)) { trees.Remove(item.Key); tree.Dispose(); continue; }
+            if(tree.Group!=null)tree.Group.Schedule();
             if (tree.Profile.Type=="DIRECT" || tree.Checking || tree.NextCheck>DateTime.UtcNow) continue;
             tree.NextCheck=DateTime.UtcNow.AddSeconds(15);
             try { if(tree.Members().Count==0) continue; }
@@ -335,7 +339,11 @@ internal sealed partial class BasketForm
             var refresh=new System.Windows.Forms.Button { Text="刷新快照",AutoSize=true };
             panel.SetFlowBreak(panel.Controls[0],true);
             panel.Controls.Add(lan);panel.Controls.Add(save);panel.Controls.Add(refresh);
+            var join=new System.Windows.Forms.Button{Text="核对游戏",AutoSize=true,Visible=false};
+            panel.Controls.Add(join);
             dialog.Controls.Add(view);dialog.Controls.Add(panel);
+            LaunchTree.Candidate displayed=null;
+            LaunchTree displayedTree=null;
             save.Click+=delegate {
                 string old=app.Lan;
                 try { app.Lan=LaunchTree.Validate(lan.Text); SaveState(); lan.Text=app.Lan; save.Text="已保存"; }
@@ -344,17 +352,47 @@ internal sealed partial class BasketForm
             lan.TextChanged+=delegate { save.Text="确认保存"; };
             Action update=delegate {
                 LaunchTree tree;
-                try { view.Text=trees.TryGetValue(app.Id,out tree) ? tree.Describe() : "本次会话没有专用启动记录。普通启动跟随系统，独立服务和已有实例不纳入进程树。"; }
+                try {
+                    join.Visible=false;
+                    if(!trees.TryGetValue(app.Id,out tree)){
+                        view.Text="本次会话没有专用启动记录。普通启动跟随系统。";return;
+                    }
+                    string text=tree.Describe();
+                    if(tree.Group!=null){
+                        var state=tree.Group.Current;
+                        displayed=state.Candidate;displayedTree=tree;
+                        join.Visible=displayed!=null;
+                        if(state.Details.Length>0)text="本次应用组 · 仅统计仍运行的进程，连接代理不等于已转发。\r\n"+
+                            state.Details+"\r\n\r\n专用启动详情\r\n"+text;
+                    }
+                    if(view.Text!=text && view.SelectionLength==0)view.Text=text;
+                }
                 catch(Exception e) { view.Text="快照不可用 "+e.Message; }
             };
-            refresh.Click+=delegate { update(); };
+            join.Click+=delegate {
+                var chosen=displayed;var owner=displayedTree;
+                if(chosen==null || owner==null)return;
+                if(System.Windows.Forms.MessageBox.Show(dialog,"将这个游戏加入本次应用组？\n\n"+chosen.Image+
+                    "\n进程号 "+chosen.Pid+"\n\n仅在本机观察它是否连接指定代理。不会重启或更改它的网络设置。","确认相关进程",
+                    System.Windows.Forms.MessageBoxButtons.YesNo,System.Windows.Forms.MessageBoxIcon.Question,
+                    System.Windows.Forms.MessageBoxDefaultButton.Button2)!=System.Windows.Forms.DialogResult.Yes){
+                    owner.Group.Dismiss(chosen);view.SelectionLength=0;update();return;
+                }
+                LaunchTree active;
+                try{
+                    if(!trees.TryGetValue(app.Id,out active) || active!=owner || !owner.Group.Include(chosen))
+                        System.Windows.Forms.MessageBox.Show(dialog,"候选已变化或已退出，请重新核对。");
+                }catch{System.Windows.Forms.MessageBox.Show(dialog,"暂时无法核对该进程。");}
+                view.SelectionLength=0;update();
+            };
+            refresh.Click+=delegate { view.SelectionLength=0;update(); };
             using(var timer=new System.Windows.Forms.Timer{Interval=700}) {
                 int remaining=2;
-                timer.Tick+=delegate {update();if(--remaining<=0)timer.Stop();};
-                refresh.Click+=delegate {remaining=2;timer.Stop();timer.Start();};
+                timer.Tick+=delegate {update();if(--remaining<=0)timer.Interval=2500;};
+                refresh.Click+=delegate {remaining=2;timer.Stop();timer.Interval=700;timer.Start();};
                 LaunchTree current;
                 update();
-                if(trees.TryGetValue(app.Id,out current) && current.Reviewed)timer.Start();
+                if(trees.TryGetValue(app.Id,out current)){if(!current.Reviewed)timer.Interval=2500;timer.Start();}
                 dialog.ShowDialog(this);
             }
         }

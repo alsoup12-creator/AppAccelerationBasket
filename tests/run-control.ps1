@@ -11,7 +11,7 @@ $manifest = Join-Path $projectRoot 'src\AppAccelerationBasket.manifest'
     /reference:System.Windows.Forms.dll /reference:System.Web.Extensions.dll /reference:Microsoft.CSharp.dll `
     "/reference:$wpf\UIAutomationClient.dll" "/reference:$wpf\UIAutomationTypes.dll" "/reference:$wpf\WindowsBase.dll" `
     (Join-Path $PSScriptRoot 'Fixture.cs') (Join-Path $projectRoot 'src\AppAccelerationBasket.cs') `
-    (Join-Path $projectRoot "src\Wire.cs") (Join-Path $projectRoot "src\Recovery.cs") (Join-Path $projectRoot "src\TaskSession.cs") (Join-Path $projectRoot "src\Management.cs") (Join-Path $projectRoot "src\Control.cs") (Join-Path $projectRoot "src\Diagnostics.cs") (Join-Path $projectRoot "src\Scenes.cs") (Join-Path $projectRoot "src\LiveEngine.cs") (Join-Path $projectRoot "src\LaunchTree.cs") (Join-Path $projectRoot "src\PackagedProxy.cs") (Join-Path $projectRoot 'src\SystemProxySession.cs')
+    (Join-Path $projectRoot "src\Wire.cs") (Join-Path $projectRoot "src\Recovery.cs") (Join-Path $projectRoot "src\TaskSession.cs") (Join-Path $projectRoot "src\Management.cs") (Join-Path $projectRoot "src\Control.cs") (Join-Path $projectRoot "src\Diagnostics.cs") (Join-Path $projectRoot "src\Scenes.cs") (Join-Path $projectRoot "src\LiveEngine.cs") (Join-Path $projectRoot "src\LaunchTree.cs") (Join-Path $projectRoot "src\AppGroup.cs") (Join-Path $projectRoot "src\PackagedProxy.cs") (Join-Path $projectRoot 'src\SystemProxySession.cs')
 if ($LASTEXITCODE -ne 0) { throw 'UI test compilation failed.' }
 
 $cli = Join-Path $outputDirectory 'basketctl.exe'
@@ -82,7 +82,7 @@ try {
     $helper=$game.observed.nodes|Where-Object name -eq 'GameHelper'
     Assert-Basket ($main.parentPid -eq $game.observed.rootPid -and $helper.parentPid -eq $main.pid -and $helper.action -eq 'inherit_only') 'launcher main helper edges and inherited proxy marker at loopback mock'
     Assert-Basket ($game.independentLauncher -eq 'unknown' -and $game.externalServices -eq 'excluded' -and $game.actualTraffic -eq 'unknown') 'no inferred external routing'
-    $game | ConvertTo-Json -Depth 9 | Set-Content "$projectRoot\game-plan.json" -Encoding utf8
+    $game | ConvertTo-Json -Depth 9 | Set-Content "$outputDirectory\game-plan.json" -Encoding utf8
     $tree=Read-Basket tree $id
     Assert-Basket ($tree.data.nodes.pid -contains $results[0].data.pid -and !$tree.routingVerified) 'live job membership'
     Assert-Basket ((Get-Content "$outputDirectory\gui" -Raw) -match '直连.*可启动') 'GUI revoke and preview menu'
