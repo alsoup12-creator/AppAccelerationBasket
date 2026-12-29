@@ -22,9 +22,9 @@ using Microsoft.Win32;
 [assembly: AssemblyCompany("alsoup12-creator")]
 [assembly: AssemblyProduct("应用加速箩筐")]
 [assembly: AssemblyCopyright("Copyright © 2026 alsoup12-creator")]
-[assembly: AssemblyVersion("0.1.28.0")]
-[assembly: AssemblyFileVersion("0.1.28.0")]
-[assembly: AssemblyInformationalVersion("0.1.28")]
+[assembly: AssemblyVersion("0.1.29.0")]
+[assembly: AssemblyFileVersion("0.1.29.0")]
+[assembly: AssemblyInformationalVersion("0.1.29")]
 
 internal static class Program
 {
@@ -264,7 +264,7 @@ internal sealed partial class BasketForm : Form
         stateFile = Path.Combine(stateDirectory, "basket.json");
         backupFile = Path.Combine(stateDirectory, "windows-proxy-backup.json");
         browserProfilesDirectory = Path.Combine(stateDirectory, "browser-profiles");
-        LogEvent("session.start", "version=0.1.28; proxyUnchanged=true");
+        LogEvent("session.start", "version=0.1.29; proxyUnchanged=true");
         proxySession = session ?? new SystemProxySession(Path.Combine(stateDirectory, "proxy-session-dev8.json"), WinInetProxy.Read, WinInetProxy.WriteFlags, LogEvent);
         ProxyRestoreResult startupRestore = ProxyRestoreResult.NoSession;
         try { startupRestore = proxySession.Restore("startup-recovery"); }
@@ -287,7 +287,7 @@ internal sealed partial class BasketForm : Form
 
     private void BuildInterface()
     {
-        Text = "应用加速箩筐 v0.1.28 增强版 · 预览";
+        Text = "应用加速箩筐 v0.1.29 增强版 · 预览";
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(900, 728);
         MinimumSize = SizeFromClientSize(new Size(900, 640));
@@ -1074,7 +1074,7 @@ internal sealed partial class BasketForm : Form
         else
             SetValue(proxyValue, proxy.Type + "   " + proxy.Host + ":" + proxy.Port, InstrumentText);
         BasketApp selected = GetSelectedApp();
-        bool selectedRunning = selected != null && !selected.ManualOnly && selected.Adapter != "Browser" && IsAppRunning(selected);
+        bool selectedRunning = selected != null && CanLaunchFromWindow(selected) && selected.Adapter != "Browser" && (IsAppRunning(selected) || (selected.Adapter == "Codex" && HasTree(selected)));
         SetValue(countValue, selected == null ? "未选择应用" : selected.Name, InstrumentText);
 
         if (launchInProgress)
@@ -1087,6 +1087,10 @@ internal sealed partial class BasketForm : Form
             launchButton.Text = "专用加速启动";
             normalLaunchButton.Text = "普通方式启动";
         }
+        else if (selected.Adapter == "Codex" && (selectedRunning || !CanLaunchFromWindow(selected) || !selected.Enabled || launchReceiptPending || networkSwitchInProgress))
+        {
+            launchButton.Text = normalLaunchButton.Text = DescribeState(selected);
+        }
         else if (selectedRunning)
         {
             launchButton.Text = "已在运行，不会重复启动";
@@ -1094,7 +1098,7 @@ internal sealed partial class BasketForm : Form
         }
         else if (selected.Adapter == "Codex")
         {
-            launchButton.Text = "专用加速启动 Codex";
+            launchButton.Text = proxy == null ? "请先配置代理" : "专用加速启动 Codex";
             normalLaunchButton.Text = "普通方式启动选中应用";
         }
         else
@@ -1105,9 +1109,9 @@ internal sealed partial class BasketForm : Form
         }
 
         bool networkBusy = launchInProgress || networkSwitchInProgress;
-        launchButton.Enabled = !networkBusy && !launchReceiptPending && proxy != null && selected != null && !selected.ManualOnly && selected.Enabled && !selectedRunning;
+        launchButton.Enabled = !networkBusy && !launchReceiptPending && proxy != null && selected != null && CanLaunchFromWindow(selected) && selected.Enabled && !selectedRunning;
         launchButton.BackColor = launchButton.Enabled ? Signal : Color.FromArgb(224, 225, 218);
-        normalLaunchButton.Enabled = !networkBusy && !launchReceiptPending && selected != null && !selected.ManualOnly && selected.Enabled && !selectedRunning;
+        normalLaunchButton.Enabled = !networkBusy && !launchReceiptPending && selected != null && CanLaunchFromWindow(selected) && selected.Enabled && !selectedRunning;
         restoreButton.Enabled = !networkBusy && (ownBackup || proxySession.Active || dedicatedNetwork);
         resumeButton.Enabled = !networkBusy && networkKnown && proxy != null && !dedicatedNetwork;
         resumeButton.Text = networkSwitchInProgress ? "正在切换，请稍候…" : "恢复专用加速";
@@ -1175,8 +1179,34 @@ internal sealed partial class BasketForm : Form
         }
     }
 
+    private static bool CanLaunchFromWindow(BasketApp app)
+    {
+        // Only the interactive launcher may re-resolve a historical Store entry.
+        return !app.ManualOnly || (app.Adapter == "Codex" && String.IsNullOrEmpty(app.Arguments)
+            && app.Path.IndexOf(@"\OpenAI.Codex_", StringComparison.OrdinalIgnoreCase) >= 0
+            && app.Path.EndsWith(@"\app\ChatGPT.exe", StringComparison.OrdinalIgnoreCase));
+    }
+
     private string DescribeState(BasketApp app)
-    { if(app.ManualOnly) return "历史登记 · 仅显示"; if(!app.Enabled) return "已禁用";
+    {
+        if (app.Adapter == "Codex")
+        {
+            if (!CanLaunchFromWindow(app)) return "请重新添加 Codex";
+            if (!app.Enabled) return "已禁用";
+            if (launchReceiptPending) return "启动待确认，暂不可重启";
+            if (launchInProgress || networkSwitchInProgress) return "操作中，请稍候";
+            if (IsAppRunning(app))
+            {
+                if (IsTrackedLaunchRunning(app))
+                    return GetTrackedMode(app) == "Special" ? "专用运行中，需先退出" : "普通运行中，需先退出";
+                return "运行中，退出后可专用启动";
+            }
+            if (HasTree(app)) return "暂不可启动，请查进程树";
+            try { if (GetProxy(true) == null) return "未运行，请配置代理"; }
+            catch { return "未运行，请配置代理"; }
+            return "未运行，可专用加速启动";
+        }
+        if(app.ManualOnly) return "历史登记 · 仅显示"; if(!app.Enabled) return "已禁用";
         LaunchTree tracked;
         if (trees.TryGetValue(app.Id,out tracked)) {
             try {
@@ -1573,7 +1603,7 @@ internal sealed partial class BasketForm : Form
     {
         if (launchInProgress || networkSwitchInProgress || launchReceiptPending) return;
         BasketApp app = GetSelectedApp();
-        if (app == null || app.ManualOnly || !app.Enabled) return;
+        if (app == null || !CanLaunchFromWindow(app) || !app.Enabled) return;
         if (app.Adapter != "Browser" && IsAppRunning(app))
         {
             MessageBox.Show(this, app.Name + " 已经在运行，箩筐不会再次发起启动。\n\n如需切换线路，请先正常退出该应用，等状态变为“未运行”后再启动。", "已阻止重复启动", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -1649,7 +1679,7 @@ internal sealed partial class BasketForm : Form
     {
         if (launchInProgress || networkSwitchInProgress || launchReceiptPending) return;
         BasketApp app = GetSelectedApp();
-        if (app == null || app.ManualOnly || !app.Enabled) return;
+        if (app == null || !CanLaunchFromWindow(app) || !app.Enabled) return;
         if (app.Adapter!="Browser" && HasTree(app))
         {
             feedback.Text="上次专用进程树尚未退出或状态未知，请先查看进程树。";

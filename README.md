@@ -1,10 +1,14 @@
 ﻿# 应用加速箩筐 · 增强版
 
-## 增强版 v0.1.28 · 预发布
+## 增强版 v0.1.29 · 预发布
 
-[下载 Windows x64 压缩包](https://github.com/alsoup12-creator/AppAccelerationBasket/releases/download/enhanced-v0.1.28/enhanced-v0.1.28-windows-x64.zip) · [本版更新说明](RELEASE_NOTES_enhanced-v0.1.28.md)
+[下载 Windows x64 压缩包](https://github.com/alsoup12-creator/AppAccelerationBasket/releases/download/enhanced-v0.1.29/enhanced-v0.1.29-windows-x64.zip) · [本版更新说明](RELEASE_NOTES_enhanced-v0.1.29.md)
 
 [轻量版主分支](https://github.com/alsoup12-creator/AppAccelerationBasket/tree/main) · [轻量版 v0.1.18](https://github.com/alsoup12-creator/AppAccelerationBasket/releases/tag/v0.1.18)
+
+### Codex 什么时候能重新启动？
+
+看到「未运行，可专用加速启动」且按钮亮起即可点击。启动时会检测代理。若提示查看进程树，请先核对上次启动的子进程。旧版登记的 Codex 可从窗口手动启动，自动化权限保持不变。
 
 ### 只添加一次，查看一起启动的程序
 

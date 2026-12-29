@@ -40,7 +40,7 @@ internal sealed partial class BasketForm {
         if(taskScope==null) return;
         taskScope=null; ended=reason;
         Audit("session-end",reason,"-");
-        Text="应用加速箩筐 v0.1.28 增强版 · 预览";
+        Text="应用加速箩筐 v0.1.29 增强版 · 预览";
         feedback.Text="AI 管理会话已结束，已保存的名单保持不变";
     }
     void CheckTask() {
@@ -64,7 +64,7 @@ internal sealed partial class BasketForm {
             throw new IOException();
         EndTask("replaced");
         taskScope=next;
-        Text="应用加速箩筐 v0.1.28 · AI 管理中 "+entries.Length+" 项 · "+until.ToLocalTime().ToString("HH:mm:ss")+" 到期";
+        Text="应用加速箩筐 v0.1.29 · AI 管理中 "+entries.Length+" 项 · "+until.ToLocalTime().ToString("HH:mm:ss")+" 到期";
         feedback.Text="会话仅管理名单，右键可随时结束";
     }
     void TaskDialog() {
